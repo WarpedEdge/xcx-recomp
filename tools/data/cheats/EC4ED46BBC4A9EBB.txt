@@ -156,7 +156,7 @@
 08000000 04B17FB0 4E20D420 4E20D420
 04000000 04B17FB8 4E20D420
 
-[Moon Jump on ZL (on foot and Skell)]
+[Moon Jump on ZR (on foot and Skell)]
 04000000 0162CC3C BD401A60
 80000200
 04000000 0162CC3C 94D3ACE5
@@ -172,7 +172,7 @@
 04000000 04B17FF4 40400000
 20000000
 
-[Moon Jump on ZL (on foot)]
+[Moon Jump on ZR (on foot)]
 04000000 002414F8 BD40942A
 80000200
 04000000 002414F8 95235AB6
@@ -354,6 +354,8 @@ A4110400 047BE280
 
 [Items Not Used Up in Battle or Upgrades]
 04000000 0013DAD0 4B1F014A
+04000000 0013DAE0 D503201F
+04000000 0013DAE4 D503201F
 
 [Change Item Quantity (hold ZL + ZR on an item)]
 04000000 006609AC 1512DC91
@@ -384,7 +386,7 @@ A4EF0200 00000002
 20000000
 20000000
 
-[Weapon 6 / Armor 4 Augment Slots (hold ZL + ZR on an item)]
+[Weapon 6 / Armor 4 Augment Slots (hold ZL + R3 on an item)]
 04000000 006609AC 1512DC91
 580F0000 047BE288
 80000128
@@ -563,12 +565,12 @@ A4EF0200 00000002
 
 [Notes]
 
-[Item cheats: put the cursor on the item and hold ZL + ZR, then:]
+[Item cheats: put the cursor on the item, then:]
 
-[Change Item Quantity: right stick up +1, down -1; Y + R3 deletes the item]
+[Change Item Quantity: hold ZL + ZR; right stick up +1, down -1; Y + R3 deletes the item]
 
-[Augment Slots: Y for 6 weapon slots, A for 4 armor slots]
+[Augment Slots: hold ZL + R3 (press the right stick in); Y for 6 weapon slots, A for 4 armor slots]
 
-[Custom Augments: L or R]
+[Custom Augments: hold ZL + ZR, then L and R together]
 
 [Weather: turn on one weather cheat at a time]

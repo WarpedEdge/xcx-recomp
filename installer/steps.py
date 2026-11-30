@@ -81,6 +81,20 @@ def fingerprint(*parts):
     return h.hexdigest()
 
 
+def translator_identity(xlate):
+    """What runtime/gfx_shader.c puts into every shader cache key for this translator: the sha256 hex in the .id
+    beside it (tools/build_xlate.py hashes the translator's sources into it), else the sha256 of the exe. Every release
+    builds the translator again and its exe is not byte-identical from build to build, so the exe's hash alone would
+    call an unchanged translator another one."""
+    try:
+        text = xlate.with_suffix('.id').read_text(encoding='ascii').strip().lower()
+    except (OSError, UnicodeDecodeError):
+        text = ''
+    if len(text) == 64 and all(c in '0123456789abcdef' for c in text):
+        return text
+    return 'exe ' + file_sha256(xlate) if xlate.is_file() else ''
+
+
 def remove(path):
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path)
@@ -200,6 +214,21 @@ def expected_of(ctx, version):
 
 def expected_update(ctx):
     return expected_of(ctx, game_version(ctx))
+
+
+TITLE_KEY_LINE = re.compile(r'[0-9a-fA-F]{32}\s*=\s*[0-9a-fA-F]{32}')
+
+
+def is_title_keys(path):
+    """Whether the keys file is a title.keys (each line a 32-digit hex rights ID = a 32-digit hex title key) rather
+    than prod.keys: the two come from the same console dump and get mixed up. Only the shape is looked at."""
+    try:
+        with path.open('r', encoding='utf-8-sig', errors='replace') as f:
+            lines = [line.strip() for line in f.read(1 << 20).splitlines()]
+    except OSError:
+        return False
+    lines = [line for line in lines if line and not line.startswith(('#', ';'))]
+    return bool(lines) and all(TITLE_KEY_LINE.fullmatch(line) for line in lines)
 
 
 class Watch(threading.Thread):
@@ -336,7 +365,7 @@ class Check(Step):
         except (ValueError, OSError, UnicodeDecodeError):
             raise InstallError('check.keys_unreadable') from None
         if 'header_key' not in keys:
-            raise InstallError('check.keys_no_header_key')
+            raise InstallError('check.keys_title_keys' if is_title_keys(Path(o.keys)) else 'check.keys_no_header_key')
         total = 0
         for name, is_update in (('base', False), ('update', True)):
             path = Path(getattr(o, name))
@@ -717,6 +746,7 @@ class Dlc(Step):
 # ---- 3. lift
 
 EMITTED = re.compile(r'^emitted (\d+)/(\d+) chunks')
+LIFT_EXIT_MEMORY = 3   # recomp/gen.py EXIT_MEMORY: out of memory even with one worker
 DISCOVERED = re.compile(r'^(\w+): \d+ functions \(.*discovery')
 
 
@@ -795,11 +825,13 @@ class Lift(Step):
                 patches = ctx.temp / 'patches-cheats.txt'
         tables = ['--patches', patches] if patches.is_file() else []
         code, log = run_tool(ctx, 'lift', layout.recomp / 'gen.py', args + tables, parse)
-        if code and patches != plain:
+        if code and code != LIFT_EXIT_MEMORY and patches != plain:
             status.unlink(missing_ok=True)
             skipped = log
             code, log = run_tool(ctx, 'lift', layout.recomp / 'gen.py',
                                  args + (['--patches', plain] if plain.is_file() else []), parse)
+        if code == LIFT_EXIT_MEMORY:
+            raise InstallError('lift.memory', log=str(log))
         if code:
             raise InstallError('lift.failed', code=code, log=str(log))
         if skipped:
@@ -899,8 +931,11 @@ class Prepare(Step):
         layout, dest = ctx.layout, ctx.dest
         ctx.reporter.progress('prepare', 'translator', force=True)
         xlate = dest / XLATE
-        if xlate.is_file() and file_sha256(xlate) != file_sha256(layout.xlate):
-            remove(dest / 'shader-cache')   # another translator: its cache keys differ, the old ones only take space
+        # Another translator: its cache keys differ, the old ones only take space. Compared by identity, not by the
+        # exe's bytes: a rebuilt translator of the same sources keys the cache the same, and deleting it would make
+        # the game translate every shader again in play after each update (#223).
+        if xlate.is_file() and translator_identity(xlate) != translator_identity(layout.xlate):
+            remove(dest / 'shader-cache')
         replace_file(layout.xlate, xlate)
         xlate_id = layout.xlate.with_suffix('.id')
         if xlate_id.is_file():

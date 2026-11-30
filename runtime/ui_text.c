@@ -40,6 +40,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_ON] = "On",
     [UI_MODS_STATE_OFF] = "Off",
     [UI_MODS_STATE_UPDATE] = "Update available",
+    [UI_MODS_STATE_PARTS] = "%d of %d parts on",
+    [UI_MODS_HIDDEN] = "%d more mods are not listed here: the list holds %d. XCX Setup's Mods window lists them all.",
     [UI_MODS_BY] = "by %s",
     [UI_MODS_SOURCE] = "Install downloads %.1f MB from the author's page, %s, and checks it against the library.",
     [UI_MODS_KIND_ROMFS] = "Game files. Switching applies to what the game loads next (a new area, a menu, a model "
@@ -80,6 +82,36 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_UNSUPPORTED] = "Changes the game's code in a way the setup cannot build into the recompiled game yet.",
     [UI_CHEATS_NOTE_SETUP] = "needs the setup again",
     [UI_CHEATS_BUTTONS] = "\n\nActs only while its buttons are held (button mask %X).",
+    [UI_MODS_PRIORITY] = "Mod priority",
+    [UI_MODS_PRIORITY_NOTE] = "Game-file mods that are on, highest priority first. Where two have the same file, the "
+                              "higher one's copy is used. Data tables (bdat) that several of them change are merged, "
+                              "and where two set the same value the higher one's is kept.",
+    [UI_MODS_UP] = "Up",
+    [UI_MODS_DOWN] = "Down",
+    [UI_MODS_MERGES] = "Data tables as merged when the game started (every line is in the report next to the merged file, in the profile folder's bdat-merge)",
+    [UI_MODS_MERGES_STALE] = "The mods above have changed since the game started. The game reads its data tables only at start-up, so the change applies after a restart.",
+    [UI_MODS_TURN_OFF] = "Turn off",
+    [UI_MODS_MERGE_NOW] = "Merge now",
+    [UI_MODS_MERGE_NOW_DESC] = "Merges the mods as they are now in the background and shows the result here before you restart. The next start then uses it without merging again.",
+    [UI_MODS_MERGING] = "Merging the mods as they are now...",
+    [UI_MODS_MERGES_NEXT] = "Data tables at the next start (already merged: restart to use them)",
+    [UI_MODS_MERGES_NEXT_NONE] = "No data table needs merging with the mods as they are now.",
+    [UI_MODS_MERGES_START] = "As merged when the game started",
+    [UI_MODS_MERGE_AUTO] = "Merge automatically when the mods change",
+    [UI_MODS_MERGE_AUTO_DESC] = "Merges a changed list in the background slightly after the last change, without Merge now.",
+    [UI_MODS_PRIORITY_OF] = "Priority %d of %d in the Mod priority list below.",
+    [UI_MODS_DETAILS_HINT] = "Shows or hides this mod's lines from the merge reports.",
+    [UI_MODS_DETAILS_NONE] = "The merge reports have nothing more about this mod.",
+    [UI_MODS_UNDO] = "Revert to the start-up list",
+    [UI_MODS_UNDO_DESC] = "Puts the list back as the game started with it. A mod whose files were updated since still needs a restart.",
+    [UI_MODS_RESTART] = "Restart now",
+    [UI_MODS_RESTART_CONFIRM] = "Restart the game now? Anything since your last save will be lost.",
+    [UI_MODS_RESTART_YES] = "Restart",
+    [UI_MODS_RESTART_NO] = "Cancel",
+    [UI_MODS_RESTART_FAILED] = "The game could not be started again. Close it and start it yourself.",
+    [UI_MODS_LIST_WRITE_FAILED] = "The list of mods could not be written; it is unchanged (the log says why).",
+    [UI_MODS_CHANGED_UPDATED] = "updated after the game started",
+    [UI_MODS_CHANGED_ON] = "turned on after the game started",
     [UI_CHEATS_LIST] = "Show",
     [UI_CHEATS_LIST_DESC] = "Switches between the cheats that come with the recomp and the ones from cheat files in the "
                             "mods folder. Cheats of both lists can be on at the same time.",
@@ -96,15 +128,21 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     SWKBD("Text entry", "Enter a name", "Cross", "OK", "Cancel", "Controller: A = OK, B = Cancel"),
 
     [UI_MENU_TITLE] = "Settings",
-    [UI_MENU_TAB_SCREEN] = "Screen", [UI_MENU_TAB_GAME] = "Game", [UI_MENU_TAB_SOUND] = "Sound",
-    [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Advanced",
+    [UI_MENU_TAB_DISPLAY] = "Display", [UI_MENU_TAB_GRAPHICS] = "Graphics", [UI_MENU_TAB_GAME] = "Game",
+    [UI_MENU_TAB_SOUND] = "Sound", [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_ADVANCED] = "Advanced",
     [UI_MENU_CONTINUE] = "Continue", [UI_MENU_QUIT] = "Quit game",
+    [UI_QUIT_CONFIRM] = "Quit the game? Progress since the last save is lost.", [UI_QUIT_YES] = "Yes", [UI_QUIT_NO] = "No",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
     [UI_MENU_SAVE_FAILED] = "could not save settings",
     [UI_MENU_VERSION] = "XCX Recomp %s, game %s",
 
-    [UI_MENU_FULLSCREEN] = "Fullscreen", [UI_MENU_FULLSCREEN_DESC] = "Fills the screen with the game; F11 toggles it.",
+    [UI_MENU_FULLSCREEN] = "Display mode",
+    [UI_MENU_FULLSCREEN_DESC] = "Window: a window of the size below. Borderless: a window without a frame over the "
+                                "whole monitor; the taskbar and Alt+Tab work over it. Fullscreen: the game may take the "
+                                "monitor for itself, at the desktop's resolution. F11 switches between the window and "
+                                "the last full mode.",
+    [UI_MENU_MODE_WINDOW] = "Window", [UI_MENU_MODE_BORDERLESS] = "Borderless", [UI_MENU_MODE_FULLSCREEN] = "Fullscreen",
     [UI_MENU_WINDOW_SIZE] = "Window size", [UI_MENU_WINDOW_SIZE_DESC] = "Size of the game window when not fullscreen.",
     [UI_MENU_WINDOW_SIZE_CUSTOM] = "Custom",
     [UI_MENU_PRESENT] = "Presentation", [UI_MENU_PRESENT_DESC] = "How finished frames reach the screen.",
@@ -114,11 +152,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_GPU_AUTO] = "Automatic",
     [UI_MENU_PERF_OVERLAY] = "Performance overlay",
     [UI_MENU_PERF_OVERLAY_DESC] = "Frame rate in the top right corner. Full adds frame times with a graph, CPU, GPU and "
-                                  "memory load, temperatures and the render thread's waits. F10 cycles the modes.",
+                                  "memory load, temperatures and the render thread's waits. F2 or F10 cycles the modes.",
     [UI_MENU_PERF_OFF] = "Off", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Full",
     // printf format of the overlay line in FPS mode: the frame rate
     [UI_PERF_LINE_FPS] = "%.0f fps",
-    [UI_MENU_GRAPHICS] = "Picture",
+    [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
     [UI_MENU_OUTPUT_RES] = "Game resolution",
     [UI_MENU_OUTPUT_RES_DESC] = "The size the game draws its picture and interface in. Above 1920 x 1080 the game needs "
                                 "more video memory and GPU time.",
@@ -128,6 +166,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                   "For supersampling, set the game resolution above the window's. Takes effect after "
                                   "a restart.",
     [UI_MENU_RENDER_SCALE_GAME] = "Game (dynamic)",
+    [UI_MENU_ANISO] = "Anisotropic filtering",
+    [UI_MENU_ANISO_DESC] = "Sharpens textures seen at a grazing angle, such as the ground ahead. Game keeps the game's "
+                           "own level; 2x to 16x force it on mipmapped textures with linear minification. Comparison "
+                           "and min/max reduction samplers keep the game's values. Higher is sharper and costs a little "
+                           "GPU time.",
+    [UI_MENU_ANISO_GAME] = "Game", [UI_MENU_ANISO_2X] = "2x", [UI_MENU_ANISO_4X] = "4x", [UI_MENU_ANISO_8X] = "8x",
+    [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Upscaler",
     [UI_MENU_UPSCALER_DESC] = "How the picture is scaled when the window is larger than the game resolution. FSR keeps "
                               "edges and detail sharper than bilinear. NVIDIA DLSS (RTX cards) also replaces the game's "
@@ -140,6 +185,62 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                  "Deck's 16:10 screen), keep the picture's proportions with black bars, or stretch it "
                                  "over the whole window.",
     [UI_MENU_PICTURE_FIT_KEEP] = "Keep (bars)", [UI_MENU_PICTURE_FIT_STRETCH] = "Stretch",
+    [UI_MENU_WORLD_GROUP] = "World detail",
+    [UI_MENU_EFFECTS_GROUP] = "Effects",
+    [UI_MENU_BOKEH] = "Depth of field",
+    [UI_MENU_BOKEH_DESC] = "Adds a depth of field during play: what is far away softens, like a camera focused on the "
+                           "scene around you, and distant lights turn into round bokeh discs. Horizon softens only the "
+                           "horizon; Vista keeps a few hundred metres sharp; Portrait starts at about a hundred "
+                           "metres. Off is the game's original look. Cutscenes get it too; the HUD is never blurred.",
+    [UI_MENU_BOKEH_HORIZON] = "Horizon", [UI_MENU_BOKEH_VISTA] = "Vista", [UI_MENU_BOKEH_PORTRAIT] = "Portrait",
+    [UI_MENU_BOKEH_SKY] = "Sky",
+    [UI_MENU_BOKEH_SKY_DESC] = "Sharp keeps space, the moons and the stars crisp while the land in the distance "
+                               "softens into them. Soft blurs the sky along with everything else far away. Applies at once.",
+    [UI_MENU_BOKEH_SKY_SHARP] = "Sharp", [UI_MENU_BOKEH_SKY_SOFT] = "Soft",
+    [UI_MENU_BOKEH_CLOUDS] = "Clouds",
+    [UI_MENU_BOKEH_CLOUDS_DESC] = "Sharp keeps the moving clouds crisp, also where they pass in front of far land. Soft "
+                                  "blurs them like everything else far away, also over a sharp sky. Applies at once.",
+    [UI_MENU_BOKEH_CLOUDS_SHARP] = "Sharp", [UI_MENU_BOKEH_CLOUDS_SOFT] = "Soft",
+    [UI_MENU_RAIN_DROPLETS] = "Camera rain droplets",
+    [UI_MENU_RAIN_DROPLETS_DESC] = "In rain the game draws round droplets just in front of the camera. They follow your "
+                                   "view and land on distant ledges as big blobs. Off hides them; the falling rain and "
+                                   "the splashes on the ground near you stay. Applies at once.",
+    [UI_MENU_AO] = "Ambient occlusion",
+    [UI_MENU_AO_DESC] = "The soft shading where surfaces meet: in corners, under ledges, in grass and leaves. Original "
+                        "is the game's (soft halos). Light is sharper, in creases only; Medium adds broad shade under "
+                        "bushes and foliage; Strong deepens it at full size, at some GPU cost. Applies at once.",
+    [UI_MENU_AO_ORIGINAL] = "Original", [UI_MENU_AO_LIGHT] = "Light", [UI_MENU_AO_MEDIUM] = "Medium", [UI_MENU_AO_STRONG] = "Strong",
+    [UI_MENU_BLOOM] = "Bloom",
+    [UI_MENU_BLOOM_DESC] = "The glow around bright light: the sun, lamps, glowing parts. Original is the game's; Soft halves "
+                           "the glow, for a clearer picture (above all with HDR on); Strong makes it half again as big, "
+                           "Intense twice, a dreamier look; Off removes it. Applies at once.",
+    [UI_MENU_BLOOM_ORIGINAL] = "Original", [UI_MENU_BLOOM_SOFT] = "Soft", [UI_MENU_BLOOM_STRONG] = "Strong", [UI_MENU_BLOOM_INTENSE] = "Intense",
+    [UI_MENU_GRASS] = "Grass distance",
+    [UI_MENU_GRASS_DESC] = "How far from the camera grass loads and is drawn. Original keeps the game's ranges (10 to 90 m "
+                           "per grass layer); higher values multiply them, so grass appears further away and its denser "
+                           "layers fill in sooner. Applies at once.",
+    [UI_MENU_GRASS_ORIGINAL] = "Original", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x", [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_OBJECT_LOD] = "Object detail range",
+    [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
+                                "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
+                                "depending on the object); each step adds that many metres to all of them. Higher steps "
+                                "cost some CPU time per frame. Applies at once. With Adjust range to frame rate on "
+                                "Auto, this is the most it will use.",
+    [UI_MENU_OBJECT_LOD_ORIGINAL] = "Original", [UI_MENU_OBJECT_LOD_STEP] = "+%s m",
+    [UI_MENU_OBJECT_LOD_MODE] = "Adjust range to frame rate",
+    [UI_MENU_OBJECT_LOD_MODE_DESC] = "Auto lowers the object detail range above when frames take longer than the frame "
+                                     "limit allows (the display's refresh rate when there is no limit), and raises it "
+                                     "again, up to the range set above, when there is time to spare. Fixed always uses "
+                                     "the range as set. Applies at once.",
+    [UI_MENU_OBJECT_LOD_AUTO] = "Auto", [UI_MENU_OBJECT_LOD_FIXED] = "Fixed",
+    [UI_MENU_OBJECT_LOD_NOW] = "now +%.0f m",
+    [UI_MENU_CROWD] = "Crowd distance",
+    [UI_MENU_CROWD_DESC] = "How far from you the crowd people (the walkers in NLA) appear and fade out. Original "
+                           "keeps the game's distances (about 25 m); higher values multiply them. Turn on GPU "
+                           "frame prep on its own thread (Advanced tab) before raising it: without it the extra "
+                           "people slow busy places a lot (in the Commercial District at 4x, about 66 instead of "
+                           "90 fps). Applies at once.",
+    [UI_MENU_CROWD_ORIGINAL] = "Original", [UI_MENU_CROWD_STEP] = "%sx",
     [UI_MENU_SHARPNESS] = "FSR sharpness",
     [UI_MENU_SHARPNESS_DESC] = "Sharpening after FSR scaling; 0 turns it off.",
     [UI_MENU_BRIGHTNESS] = "Brightness",
@@ -178,11 +279,37 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_CLOTH_REALTIME_DESC] = "Steps cloth and hair by real time as well.",
     [UI_MENU_HIGHFPS_FIX] = "High frame rate physics fix",
     [UI_MENU_HIGHFPS_FIX_DESC] = "Corrects physics that misbehave above 30 frames per second.",
-    [UI_MENU_GAME_LANG] = "Game language", [UI_MENU_GAME_LANG_DESC] = "Language of the game's text and voices.",
+    [UI_MENU_GAME_LANG] = "Game language",
+    [UI_MENU_GAME_LANG_DESC] = "Language of the game's text, and of its voices unless Voice language picks them.",
     [UI_MENU_GAME_LANG_AUTO] = "Automatic",
+    [UI_MENU_VOICE_LANG] = "Voice language",
+    [UI_MENU_VOICE_LANG_DESC] = "Japanese or English voices with matching lip sync, whatever the text language. "
+                                "Automatic leaves it to the game: Japanese voices with Japanese or Chinese text, "
+                                "English otherwise. A change takes effect when the game next applies its options, "
+                                "as on loading a save.",
+    [UI_MENU_VOICE_JA] = "Japanese", [UI_MENU_VOICE_EN] = "English",
     [UI_MENU_OPERATION_MODE] = "Console mode",
     [UI_MENU_OPERATION_MODE_DESC] = "Whether the game thinks it runs docked or handheld.",
     [UI_MENU_MODE_DOCKED] = "Docked", [UI_MENU_MODE_HANDHELD] = "Handheld",
+    [UI_MENU_DAY_NIGHT_GROUP] = "Day and night",
+    [UI_MENU_DAY_LENGTH] = "Day length",
+    [UI_MENU_DAY_LENGTH_DESC] = "How many real minutes a whole day takes on the in-game clock. Original is the game's own 24 "
+                                "minutes, a game minute each second. Shorter days run the clock, the light and the sky "
+                                "faster, longer days slower. Stopped holds the time; a time change in the game's own menu "
+                                "still moves it. Takes effect at once.",
+    [UI_MENU_DAY_ORIGINAL] = "Original", [UI_MENU_DAY_STOPPED] = "Stopped", [UI_MENU_DAY_STEP] = "%s min (%sx)",
+    [UI_MENU_NEEDS_GAME_200] = "Needs game version 2.0.0.",
+    [UI_MENU_DAY_NO_CLOCK] = "Off for this session: the game's clock was not where expected.",
+    [UI_MENU_DAWN_DUSK] = "Dawn and dusk",
+    [UI_MENU_DAWN_DUSK_DESC] = "How the light changes at dawn and dusk. Original is the game's own, with quick steps at "
+                               "05:00 and 18:45. Smoothed keeps its times without the steps. Smoothed & Extended also "
+                               "stretches them: dawn 04:00 to 08:00, dusk 17:00 to 21:00. Takes effect at once.",
+    [UI_MENU_DAWN_DUSK_SMOOTHED] = "Smoothed", [UI_MENU_DAWN_DUSK_EXTENDED] = "Smoothed & Extended",
+    [UI_MENU_DARK_NIGHTS] = "Night darkness",
+    [UI_MENU_DARK_NIGHTS_DESC] = "How bright the night is. Darker and Darkest dim the night light on the ground, people "
+                                 "and things, and keep the night sky as it is. Both fade in at dusk and out at dawn with "
+                                 "the light. Takes effect at once.",
+    [UI_MENU_DARK_NIGHTS_DARKER] = "Darker", [UI_MENU_DARK_NIGHTS_DARKEST] = "Darkest",
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Master volume of the game.",
 
@@ -198,12 +325,39 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_GLYPH_APPEARANCE] = "Button Appearance",
     [UI_MENU_GLYPH_APPEARANCE_DESC] = "Colored - Uses colored or solid options where applicable\nStandard - Uses colorless options where applicable",
     [UI_MENU_GLYPH_UNSUPPORTED] = "Available only for the verified XCX 2.0.0 build",
-    [UI_MENU_PAD_LAYOUT] = "Confirmation/Cancel",
-    [UI_MENU_PAD_LAYOUT_DESC] = "Default: Original\nFlipped: Swaps confirmation and cancel buttons",
-    [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Default",
-    [UI_MENU_PAD_LAYOUT_XBOX] = "Flipped",
+    [UI_MENU_PAD_LAYOUT] = "Confirm button",
+    [UI_MENU_PAD_LAYOUT_DESC] = "Which face button confirms (the game's A) and which cancels.\n"
+                                "Right: by position, as on a Switch (the original). On an Xbox pad the right button "
+                                "is B, so the button prompts show B for confirm, as in the XC3 recomp.\n"
+                                "Bottom: by label: Xbox A, PlayStation cross. Confirm and cancel swap places.\n"
+                                "Automatic: Right on Nintendo pads, Bottom on the others (default).",
+    [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Right",
+    [UI_MENU_PAD_LAYOUT_XBOX] = "Bottom", [UI_MENU_PAD_LAYOUT_IN_USE] = "in use: %s",
     [UI_MENU_MOUSE_SENS] = "Mouse camera sensitivity",
     [UI_MENU_MOUSE_SENS_DESC] = "How fast the mouse turns the camera.",
+    [UI_MENU_STICK_GROUP] = "Controller sticks",
+    [UI_MENU_STICK_DEAD_L] = "Left stick deadzone",
+    [UI_MENU_STICK_DEAD_L_DESC] = "How far the left stick has to move from its center before the game notices. Raise it if "
+                                  "your character keeps walking after you let go of the stick.",
+    [UI_MENU_STICK_DEAD_R] = "Right stick deadzone",
+    [UI_MENU_STICK_DEAD_R_DESC] = "How far the right stick has to move from its center before the camera turns. Raise it if "
+                                  "the camera keeps turning after you let go of the stick.",
+    [UI_MENU_STICK_SHAPE] = "Deadzone shape",
+    [UI_MENU_STICK_SHAPE_DESC] = "Per axis is the original: each direction of a stick is ignored on its own until it passes "
+                                 "the deadzone, then counts in full. Round ignores the stick until its distance from the "
+                                 "center passes the deadzone, in any direction, and starts from zero past it, which suits "
+                                 "a drifting stick.",
+    [UI_MENU_STICK_SHAPE_AXIS] = "Per axis", [UI_MENU_STICK_SHAPE_ROUND] = "Round",
+    [UI_MENU_STICK_CALIBRATE] = "Calibrate stick centers",
+    [UI_MENU_STICK_CALIBRATE_DESC] = "Let go of both sticks, then press: where each stick rests is measured for a second "
+                                     "and becomes its center. Helps a stick that always drifts the same way; the deadzone "
+                                     "covers the rest.",
+    [UI_MENU_STICK_CALIBRATING] = "let go of the sticks...", [UI_MENU_STICK_CALIBRATED] = "saved",
+    [UI_MENU_STICK_MOVED] = "a stick moved, try again", [UI_MENU_STICK_NO_PAD] = "no controller",
+    [UI_MENU_STICK_CLEAR] = "Clear stick calibration",
+    [UI_MENU_STICK_CLEAR_DESC] = "Forget the measured centers: each stick's center is where the controller reports it.",
+    [UI_MENU_STICK_LEGEND] = "Grey dot: the stick. Cyan dot: what the game sees. Ring or square: the deadzone. "
+                             "Cross: the calibrated center.",
 
     [UI_BINDS_HELP] = "Highlighted options can be cleared with the delete key.",
     [UI_BINDS_COL_KEY1] = "Key 1", [UI_BINDS_COL_KEY2] = "Key 2", [UI_BINDS_COL_PAD] = "Controller",
@@ -252,6 +406,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_PAD_DPAD_DOWN] = "D-pad down", [UI_PAD_ZL] = "Left trigger", [UI_PAD_ZR] = "Right trigger",
     [UI_PAD_CROSS] = "Cross", [UI_PAD_CIRCLE] = "Circle", [UI_PAD_SQUARE] = "Square", [UI_PAD_TRIANGLE] = "Triangle",
 
+    [UI_MENU_LANG_GROUP] = "Language",
     [UI_MENU_MENU_LANG] = "Menu language", [UI_MENU_MENU_LANG_DESC] = "Language of this menu and the overlay.",
     [UI_MENU_MENU_LANG_AUTO] = "Automatic (from Windows)",
 
@@ -264,6 +419,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "Off", [UI_MENU_PREEMPT_ON] = "On", [UI_MENU_PREEMPT_INHERIT] = "Inheritance only",
     [UI_MENU_REPLAY_ASYNC] = "GPU frame prep on its own thread",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Prepares frames for the GPU on a separate thread instead of the game thread. Adds up to one frame of latency.",
+    [UI_MENU_MIRROR_COW] = "Snapshot GPU data at submit",
+    [UI_MENU_MIRROR_COW_DESC] = "With frame prep on its own thread: keeps the vertex and storage data of each frame as it was when the game submitted it, so models do not stretch into spikes at the start of camera pans with large crowds. Costs about 1 ms a frame.",
     [UI_MENU_FREE_CORES] = "Virtual core gate",
     [UI_MENU_FREE_CORES_DESC] = "Lets only one thread run per virtual core, as on the console.",
     [UI_MENU_TIMER_1MS] = "1 ms Windows timer",
@@ -303,7 +460,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_BIND_SKIP] = "Skip repeated binds",
     [UI_MENU_BIND_SKIP_DESC] = "Optimisation: skips bindings that did not change.",
     [UI_MENU_SHADER_MEMO] = "Shader memo", [UI_MENU_SHADER_MEMO_DESC] = "Optimisation: remembers shader lookups.",
-    [UI_MENU_PIPE_MEMO] = "Pipeline memo", [UI_MENU_PIPE_MEMO_DESC] = "Optimisation: reuses the previous draw's pipeline when its state repeats.",
+    [UI_MENU_PIPE_MEMO] = "Pipeline memo", [UI_MENU_PIPE_MEMO_DESC] = "Optimisation: reuses the previous draw's pipeline, or a recent one, when its state repeats.",
+    [UI_MENU_DYN_DELTA] = "Dynamic state delta", [UI_MENU_DYN_DELTA_DESC] = "Optimisation: records only the dynamic state that changed since the previous draw.",
     [UI_MENU_TEX_MEMO] = "Texture binding memo", [UI_MENU_TEX_MEMO_DESC] = "Optimisation: remembers texture descriptors between draws.",
     [UI_MENU_DESC_TEMPLATE] = "Descriptor templates",
     [UI_MENU_DESC_TEMPLATE_DESC] = "Optimisation: updates descriptors in bulk.",
@@ -349,6 +507,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OV_TEMP] = "Temperature", [UI_MENU_OV_POWER] = "Power", [UI_MENU_OV_CLOCK] = "Clock",
     [UI_MENU_OV_NONE] = "-",
     [UI_MENU_OV_REPLAY] = "GPU frame prep", [UI_MENU_OV_GPU_TIME] = "GPU busy per frame",
+    [UI_MENU_OV_PRESENT_TIME] = "GPU present per frame", [UI_MENU_OV_GPU_GAME] = "GPU use by the game",
     [UI_MENU_OV_PIPE_WAIT] = "Pipeline waits",
     [UI_MENU_OV_SHADER_WAIT] = "Shader waits", [UI_MENU_OV_TEX_UPLOADS] = "Texture uploads",
     [UI_MENU_OV_FMT_PCT] = "%.0f%%", [UI_MENU_OV_FMT_TEMP] = "%.0f °C", [UI_MENU_OV_FMT_POWER] = "%.0f W",
@@ -359,6 +518,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
     [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%", [UI_MENU_OV_SCALE_NONE] = "none (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "bilinear",
+    [UI_MENU_OV_UPSCALER] = "Upscaler", [UI_MENU_OV_TUP_DLAA] = "NVIDIA DLAA", [UI_MENU_OV_TUP_OFF] = "off",
+    [UI_MENU_OV_FMT_TUP_PENDING] = "%s (%s after restart)",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -377,6 +538,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_ON] = "Включён",
     [UI_MODS_STATE_OFF] = "Выключен",
     [UI_MODS_STATE_UPDATE] = "Есть обновление",
+    [UI_MODS_STATE_PARTS] = "Включено частей: %d из %d",
+    [UI_MODS_HIDDEN] = "Ещё %d модов здесь не показаны: список вмещает %d. В окне «Моды» XCX Setup видны все.",
     [UI_MODS_BY] = "автор: %s",
     [UI_MODS_SOURCE] = "Установка загрузит %.1f МБ со страницы автора, %s, и сверит файл с библиотекой.",
     [UI_MODS_KIND_ROMFS] = "Файлы игры. Переключение действует на то, что игра загрузит дальше (новую область, меню, "
@@ -417,6 +580,37 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_UNSUPPORTED] = "Меняет код игры так, что установщик пока не может встроить это в рекомпилированную игру.",
     [UI_CHEATS_NOTE_SETUP] = "нужен повторный запуск установщика",
     [UI_CHEATS_BUTTONS] = "\n\nДействует, только пока зажаты его кнопки (маска кнопок %X).",
+    [UI_MODS_PRIORITY] = "Приоритет модов",
+    [UI_MODS_PRIORITY_NOTE] = "Включённые моды файлов игры, сначала с наивысшим приоритетом. Если у двух модов есть "
+                              "один и тот же файл, используется копия того, что выше. Таблицы данных (bdat), которые "
+                              "меняют несколько модов, объединяются, а если два мода задают одно значение, остаётся "
+                              "значение того, что выше.",
+    [UI_MODS_UP] = "Выше",
+    [UI_MODS_DOWN] = "Ниже",
+    [UI_MODS_MERGES] = "Таблицы данных, объединённые при запуске игры (все строки есть в отчёте рядом с объединённым файлом, в папке bdat-merge профиля)",
+    [UI_MODS_MERGES_STALE] = "Моды выше изменились после запуска игры. Игра читает таблицы данных только при запуске, поэтому изменение вступит в силу после перезапуска.",
+    [UI_MODS_TURN_OFF] = "Выключить",
+    [UI_MODS_MERGE_NOW] = "Объединить сейчас",
+    [UI_MODS_MERGE_NOW_DESC] = "Объединяет моды в нынешнем виде в фоне и показывает результат здесь до перезапуска. Следующий запуск использует его, не объединяя заново.",
+    [UI_MODS_MERGING] = "Объединение модов в нынешнем виде...",
+    [UI_MODS_MERGES_NEXT] = "Таблицы данных при следующем запуске (уже объединены: перезапустите игру, чтобы их использовать)",
+    [UI_MODS_MERGES_NEXT_NONE] = "С модами в нынешнем виде ни одну таблицу данных объединять не нужно.",
+    [UI_MODS_MERGES_START] = "Как объединено при запуске игры",
+    [UI_MODS_MERGE_AUTO] = "Объединять автоматически при изменении модов",
+    [UI_MODS_MERGE_AUTO_DESC] = "Объединяет изменённый список в фоне вскоре после последнего изменения, без кнопки «Объединить сейчас».",
+    [UI_MODS_PRIORITY_OF] = "Приоритет %d из %d в списке приоритета модов ниже.",
+    [UI_MODS_DETAILS_HINT] = "Показывает или скрывает строки отчётов об объединении для этого мода.",
+    [UI_MODS_DETAILS_NONE] = "В отчётах об объединении больше ничего нет об этом моде.",
+    [UI_MODS_UNDO] = "Вернуть список как при запуске",
+    [UI_MODS_UNDO_DESC] = "Возвращает список таким, каким он был при запуске игры. Если файлы мода с тех пор обновились, перезапуск всё равно нужен.",
+    [UI_MODS_RESTART] = "Перезапустить сейчас",
+    [UI_MODS_RESTART_CONFIRM] = "Перезапустить игру сейчас? Всё, что после последнего сохранения, будет потеряно.",
+    [UI_MODS_RESTART_YES] = "Перезапустить",
+    [UI_MODS_RESTART_NO] = "Отмена",
+    [UI_MODS_RESTART_FAILED] = "Не удалось запустить игру заново. Закройте её и запустите сами.",
+    [UI_MODS_LIST_WRITE_FAILED] = "Не удалось записать список модов, он остался прежним (причина в журнале).",
+    [UI_MODS_CHANGED_UPDATED] = "обновлён после запуска игры",
+    [UI_MODS_CHANGED_ON] = "включён после запуска игры",
     [UI_CHEATS_LIST] = "Показать",
     [UI_CHEATS_LIST_DESC] = "Переключает между читами, которые идут с рекомпом, и читами из файлов в папке модов. Читы "
                             "из обоих списков можно включать одновременно.",
@@ -433,16 +627,22 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     SWKBD("Ввод текста", "Введите имя", "Cross", "ОК", "Отмена", "Контроллер: A — ОК, B — отмена"),
 
     [UI_MENU_TITLE] = "Настройки",
-    [UI_MENU_TAB_SCREEN] = "Экран", [UI_MENU_TAB_GAME] = "Игра", [UI_MENU_TAB_SOUND] = "Звук",
-    [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_MENU] = "Меню", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
+    [UI_MENU_TAB_DISPLAY] = "Экран", [UI_MENU_TAB_GRAPHICS] = "Графика", [UI_MENU_TAB_GAME] = "Игра",
+    [UI_MENU_TAB_SOUND] = "Звук", [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
     [UI_MENU_CONTINUE] = "Продолжить", [UI_MENU_QUIT] = "Выйти из игры",
+    [UI_QUIT_CONFIRM] = "Выйти из игры? Прогресс после последнего сохранения будет потерян.", [UI_QUIT_YES] = "Да",
+    [UI_QUIT_NO] = "Нет",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
     [UI_MENU_AFTER_RESTART] = "после перезапуска", [UI_MENU_SET_BY_ENV] = "задано переменной окружения",
     [UI_MENU_SAVE_FAILED] = "не удалось сохранить настройки",
     [UI_MENU_VERSION] = "XCX Recomp %s, игра %s",
 
-    [UI_MENU_FULLSCREEN] = "Полный экран", [UI_MENU_FULLSCREEN_DESC] = "Игра на весь экран; F11 переключает режим.",
+    [UI_MENU_FULLSCREEN] = "Режим экрана",
+    [UI_MENU_FULLSCREEN_DESC] = "Окно: окно размера ниже. Без рамки: окно на весь монитор, панель задач и Alt+Tab "
+                                "работают поверх. Полный экран: игра может занять монитор целиком, в разрешении "
+                                "рабочего стола. F11 переключает окно и последний полноэкранный режим.",
+    [UI_MENU_MODE_WINDOW] = "Окно", [UI_MENU_MODE_BORDERLESS] = "Без рамки", [UI_MENU_MODE_FULLSCREEN] = "Полный экран",
     [UI_MENU_WINDOW_SIZE] = "Размер окна", [UI_MENU_WINDOW_SIZE_DESC] = "Размер окна игры вне полноэкранного режима.",
     [UI_MENU_WINDOW_SIZE_CUSTOM] = "Другой",
     [UI_MENU_PRESENT] = "Вывод кадров", [UI_MENU_PRESENT_DESC] = "Как готовые кадры попадают на экран.",
@@ -453,31 +653,87 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_GPU_AUTO] = "Автоматически",
     [UI_MENU_PERF_OVERLAY] = "Индикатор производительности",
     [UI_MENU_PERF_OVERLAY_DESC] = "Частота кадров в правом верхнем углу. «Полный» добавляет время кадров с графиком, "
-                                  "загрузку ЦП, GPU и памяти, температуры и ожидания потока отрисовки. F10 переключает "
+                                  "загрузку ЦП, GPU и памяти, температуры и ожидания потока отрисовки. F2 или F10 переключают "
                                   "режимы.",
     [UI_MENU_PERF_OFF] = "Выкл.", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Полный",
     [UI_PERF_LINE_FPS] = "%.0f к/с",
-    [UI_MENU_GRAPHICS] = "Изображение",
+    [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
+    [UI_MENU_QUALITY_GROUP] = "Качество изображения",
     [UI_MENU_OUTPUT_RES] = "Разрешение игры",
     [UI_MENU_OUTPUT_RES_DESC] = "Размер, в котором игра рисует картинку и интерфейс. Выше 1920 × 1080 игре нужно больше "
                                 "видеопамяти и времени GPU.",
     [UI_MENU_RENDER_SCALE] = "Масштаб 3D-отрисовки",
-    [UI_MENU_RENDER_SCALE_DESC] = "Размер 3D-сцены относительно разрешения игры; FSR игры доводит её до этого размера. "
-                                  "«Как в игре» оставляет его динамическому разрешению игры; процент фиксирует его. "
-                                  "Для суперсэмплинга задайте разрешение игры выше разрешения окна. Применяется после "
-                                  "перезапуска.",
+    [UI_MENU_RENDER_SCALE_DESC] = "Размер 3D-сцены относительно разрешения игры; FSR игры доводит её до него. «Как в "
+                                  "игре» — динамическое разрешение игры, процент его фиксирует. Для суперсэмплинга "
+                                  "задайте разрешение игры выше окна. Применяется после перезапуска.",
     [UI_MENU_RENDER_SCALE_GAME] = "Как в игре (динамически)",
+    [UI_MENU_ANISO] = "Анизотропная фильтрация",
+    [UI_MENU_ANISO_DESC] = "Делает чётче текстуры под углом, например землю впереди. «Как в игре» оставляет уровень "
+                           "игры; 2x–16x задают его для мипмап-текстур с линейной фильтрацией. Текстуры со "
+                           "сравнением и min/max — как в игре. Выше — чётче, но больше нагрузка на GPU.",
+    [UI_MENU_ANISO_GAME] = "Как в игре", [UI_MENU_ANISO_2X] = "2x", [UI_MENU_ANISO_4X] = "4x",
+    [UI_MENU_ANISO_8X] = "8x", [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Масштабирование",
-    [UI_MENU_UPSCALER_DESC] = "Как картинка растягивается, когда окно больше разрешения игры. FSR сохраняет края и "
-                              "детали чётче билинейного. NVIDIA DLSS (видеокарты RTX) также заменяет сглаживание игры: "
-                              "DLAA при масштабе рендеринга «Как в игре» или 100, апскейл DLSS при 75, 67 или 50. "
-                              "Переключение на DLSS применяется после перезапуска.",
+    [UI_MENU_UPSCALER_DESC] = "Как растягивается картинка, когда окно больше разрешения игры. FSR чётче билинейного. "
+                              "NVIDIA DLSS (карты RTX) также заменяет сглаживание игры: DLAA при масштабе «Как в "
+                              "игре» или 100, апскейл DLSS при 75, 67 или 50. Переход на DLSS — после перезапуска.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
                                  "16:10), сохранять пропорции картинки с чёрными полосами или растягивать её на всё окно.",
     [UI_MENU_PICTURE_FIT_KEEP] = "Сохранять (полосы)", [UI_MENU_PICTURE_FIT_STRETCH] = "Растягивать",
+    [UI_MENU_WORLD_GROUP] = "Детализация мира",
+    [UI_MENU_EFFECTS_GROUP] = "Эффекты",
+    [UI_MENU_BOKEH] = "Глубина резкости",
+    [UI_MENU_BOKEH_DESC] = "Глубина резкости в игре: даль смягчается, огни становятся боке. «Горизонт»: "
+                           "только горизонт. «Панорама»: резко на сотни метров. «Портрет»: примерно со ста метров. "
+                           "«Выкл.»: как в оригинале. Действует и в роликах; интерфейс не размывается.",
+    [UI_MENU_BOKEH_HORIZON] = "Горизонт", [UI_MENU_BOKEH_VISTA] = "Панорама", [UI_MENU_BOKEH_PORTRAIT] = "Портрет",
+    [UI_MENU_BOKEH_SKY] = "Небо",
+    [UI_MENU_BOKEH_SKY_DESC] = "«Резкое» оставляет космос, луны и звёзды чёткими, а дальняя земля мягко "
+                               "переходит в них. «Мягкое» размывает небо вместе со всем далёким. Действует сразу.",
+    [UI_MENU_BOKEH_SKY_SHARP] = "Резкое", [UI_MENU_BOKEH_SKY_SOFT] = "Мягкое",
+    [UI_MENU_BOKEH_CLOUDS] = "Облака",
+    [UI_MENU_BOKEH_CLOUDS_DESC] = "«Резкие» оставляют плывущие облака чёткими, и там, где они проходят перед "
+                                  "дальней землёй. «Мягкие» размывают их, как всё далёкое. Действует сразу.",
+    [UI_MENU_BOKEH_CLOUDS_SHARP] = "Резкие", [UI_MENU_BOKEH_CLOUDS_SOFT] = "Мягкие",
+    [UI_MENU_RAIN_DROPLETS] = "Капли дождя у камеры",
+    [UI_MENU_RAIN_DROPLETS_DESC] = "В дождь игра рисует круглые капли прямо перед камерой. Они следуют за взглядом и "
+                                   "крупными пятнами ложатся на дальние уступы. «Выкл.» их скрывает; сам дождь и брызги "
+                                   "рядом не меняются. Применяется сразу.",
+    [UI_MENU_AO] = "Затенение (AO)",
+    [UI_MENU_AO_DESC] = "Тени там, где сходятся поверхности: в углах, в траве и листве. «Как в игре» — с "
+                        "ореолами. «Слабое» — чётче, только в складках; «Среднее» — ещё и тень под кустами; «Сильное» — "
+                        "глубже, в полном разрешении, дороже для GPU. Применяется сразу.",
+    [UI_MENU_AO_ORIGINAL] = "Как в игре", [UI_MENU_AO_LIGHT] = "Слабое", [UI_MENU_AO_MEDIUM] = "Среднее", [UI_MENU_AO_STRONG] = "Сильное",
+    [UI_MENU_BLOOM] = "Свечение (bloom)",
+    [UI_MENU_BLOOM_DESC] = "Ореол вокруг ярких источников: солнца, фонарей, светящихся деталей. «Как в игре» — свечение "
+                           "игры; «Мягкое» вдвое слабее, чище (особенно с HDR); «Сильное» в полтора раза ярче, "
+                           "«Интенсивное» вдвое; «Выкл.» убирает. Применяется сразу.",
+    [UI_MENU_BLOOM_ORIGINAL] = "Как в игре", [UI_MENU_BLOOM_SOFT] = "Мягкое", [UI_MENU_BLOOM_STRONG] = "Сильное", [UI_MENU_BLOOM_INTENSE] = "Интенсивное",
+    [UI_MENU_GRASS] = "Дальность травы",
+    [UI_MENU_GRASS_DESC] = "Как далеко от камеры загружается и рисуется трава. «Как в игре» оставляет дальность игры "
+                           "(от 10 до 90 м для каждого слоя травы); большие значения умножают её, и трава появляется "
+                           "дальше, а плотные слои заполняются раньше. Применяется сразу.",
+    [UI_MENU_GRASS_ORIGINAL] = "Как в игре", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x",
+    [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
+    [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
+                                "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
+                                "При «Авто» это предел. Применяется сразу.",
+    [UI_MENU_OBJECT_LOD_ORIGINAL] = "Как в игре", [UI_MENU_OBJECT_LOD_STEP] = "+%s м",
+    [UI_MENU_OBJECT_LOD_MODE] = "Подстройка под частоту кадров",
+    [UI_MENU_OBJECT_LOD_MODE_DESC] = "«Авто» снижает дальность, когда кадр не укладывается в ограничение частоты кадров (без него — в частоту "
+                                     "экрана), и поднимает её до заданного значения, когда есть запас. «Фиксированная» — всегда заданное значение. "
+                                     "Применяется сразу.",
+    [UI_MENU_OBJECT_LOD_AUTO] = "Авто", [UI_MENU_OBJECT_LOD_FIXED] = "Фиксированная",
+    [UI_MENU_OBJECT_LOD_NOW] = "сейчас +%.0f м",
+    [UI_MENU_CROWD] = "Дальность толпы",
+    [UI_MENU_CROWD_DESC] = "Как далеко появляются и исчезают прохожие в NLA. «Как в игре» — около 25 м; большие "
+                           "значения умножают это. Сначала включите «Подготовка кадра для GPU в отдельном потоке» "
+                           "(«Дополнительно»): без неё людные места тормозят. Действует сразу.",
+    [UI_MENU_CROWD_ORIGINAL] = "Как в игре", [UI_MENU_CROWD_STEP] = "%sx",
     [UI_MENU_SHARPNESS] = "Резкость FSR",
     [UI_MENU_SHARPNESS_DESC] = "Повышение резкости после масштабирования FSR; 0 выключает его.",
     [UI_MENU_BRIGHTNESS] = "Яркость",
@@ -515,11 +771,36 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_CLOTH_REALTIME_DESC] = "Ткань и волосы тоже идут по реальному времени.",
     [UI_MENU_HIGHFPS_FIX] = "Исправление физики на высоком FPS",
     [UI_MENU_HIGHFPS_FIX_DESC] = "Исправляет физику, которая ломается при частоте выше 30 кадров в секунду.",
-    [UI_MENU_GAME_LANG] = "Язык игры", [UI_MENU_GAME_LANG_DESC] = "Язык текста и озвучки игры.",
+    [UI_MENU_GAME_LANG] = "Язык игры",
+    [UI_MENU_GAME_LANG_DESC] = "Язык текста игры, а также озвучки, если её не задаёт «Язык озвучки».",
     [UI_MENU_GAME_LANG_AUTO] = "Автоматически",
+    [UI_MENU_VOICE_LANG] = "Язык озвучки",
+    [UI_MENU_VOICE_LANG_DESC] = "Японская или английская озвучка с синхронизацией губ при любом языке текста. "
+                                "«Автоматически»: японская при японском или китайском тексте, иначе английская. "
+                                "Действует, когда игра снова применит настройки (при загрузке сохранения).",
+    [UI_MENU_VOICE_JA] = "Японский", [UI_MENU_VOICE_EN] = "Английский",
     [UI_MENU_OPERATION_MODE] = "Режим консоли",
     [UI_MENU_OPERATION_MODE_DESC] = "Игра считает, что консоль в док-станции или в портативном режиме.",
     [UI_MENU_MODE_DOCKED] = "В док-станции", [UI_MENU_MODE_HANDHELD] = "Портативный",
+    [UI_MENU_DAY_NIGHT_GROUP] = "День и ночь",
+    [UI_MENU_DAY_LENGTH] = "Длина суток",
+    [UI_MENU_DAY_LENGTH_DESC] = "Сколько реальных минут длятся игровые сутки. «Как в игре» — 24 минуты. Короче — часы и "
+                                "свет идут быстрее, длиннее — медленнее. «Время остановлено» держит время, но смена "
+                                "времени в игре работает. Действует сразу.",
+    [UI_MENU_DAY_ORIGINAL] = "Как в игре", [UI_MENU_DAY_STOPPED] = "Время остановлено",
+    [UI_MENU_DAY_STEP] = "%s мин (%sx)",
+    [UI_MENU_NEEDS_GAME_200] = "Нужна версия игры 2.0.0.",
+    [UI_MENU_DAY_NO_CLOCK] = "Выключено до перезапуска: часы игры не найдены.",
+    [UI_MENU_DAWN_DUSK] = "Рассвет и закат",
+    [UI_MENU_DAWN_DUSK_DESC] = "Как меняется свет на рассвете и закате. «Как в игре» — с резкими скачками в 05:00 и "
+                               "18:45. «Плавно» — те же часы без скачков. «Плавно и дольше» — ещё и дольше: рассвет "
+                               "с 04:00 до 08:00, закат с 17:00 до 21:00. Действует сразу.",
+    [UI_MENU_DAWN_DUSK_SMOOTHED] = "Плавно", [UI_MENU_DAWN_DUSK_EXTENDED] = "Плавно и дольше",
+    [UI_MENU_DARK_NIGHTS] = "Темнота ночи",
+    [UI_MENU_DARK_NIGHTS_DESC] = "Насколько светлая ночь. «Темнее» и «Темнее всего» приглушают ночной свет на земле, "
+                                 "людях и предметах, а ночное небо оставляют как есть. Темнота плавно приходит на закате "
+                                 "и уходит на рассвете. Действует сразу.",
+    [UI_MENU_DARK_NIGHTS_DARKER] = "Темнее", [UI_MENU_DARK_NIGHTS_DARKEST] = "Темнее всего",
 
     [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
 
@@ -530,12 +811,38 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_CURVE_DESC] = "Чем ниже значение, тем сильнее слабая вибрация.",
     [UI_MENU_RUMBLE_TRIGGERS] = "Вибрация триггеров (Xbox)",
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Вибрация и в триггерах контроллера Xbox.",
-    [UI_MENU_PAD_LAYOUT] = "Подтверждение/Отмена",
-    [UI_MENU_PAD_LAYOUT_DESC] = "Стандартная: как в оригинале\nОбратная: меняет местами кнопки подтверждения и отмены",
-    [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Стандартная",
-    [UI_MENU_PAD_LAYOUT_XBOX] = "Обратная",
+    [UI_MENU_PAD_LAYOUT] = "Кнопка подтверждения",
+    // under 432 bytes of UTF-8: desc_set's 512-byte pane also holds the "set by environment variable" note
+    [UI_MENU_PAD_LAYOUT_DESC] = "Какая кнопка подтверждает (A в игре).\n"
+                                "Правая: по положению, как на Switch и в XC3 recomp; на Xbox это B.\n"
+                                "Нижняя: по надписи: A на Xbox, крест на PlayStation.\n"
+                                "Автоматически: правая для Nintendo, иначе нижняя (по умолчанию).",
+    [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Правая",
+    [UI_MENU_PAD_LAYOUT_XBOX] = "Нижняя", [UI_MENU_PAD_LAYOUT_IN_USE] = "сейчас: %s",
     [UI_MENU_MOUSE_SENS] = "Чувствительность мыши",
     [UI_MENU_MOUSE_SENS_DESC] = "Как быстро мышь поворачивает камеру.",
+    [UI_MENU_STICK_GROUP] = "Стики контроллера",
+    [UI_MENU_STICK_DEAD_L] = "Мёртвая зона левого стика",
+    [UI_MENU_STICK_DEAD_L_DESC] = "Насколько нужно отклонить левый стик от центра, чтобы игра это заметила. Увеличьте, "
+                                  "если персонаж продолжает идти, когда вы отпустили стик.",
+    [UI_MENU_STICK_DEAD_R] = "Мёртвая зона правого стика",
+    [UI_MENU_STICK_DEAD_R_DESC] = "Насколько нужно отклонить правый стик от центра, чтобы камера повернулась. Увеличьте, "
+                                  "если камера продолжает поворачиваться, когда вы отпустили стик.",
+    [UI_MENU_STICK_SHAPE] = "Форма мёртвой зоны",
+    [UI_MENU_STICK_SHAPE_DESC] = "По осям — как изначально: каждое направление стика не учитывается, пока не выйдет за "
+                                 "мёртвую зону, затем учитывается полностью. Круглая не учитывает стик ближе к центру, "
+                                 "чем мёртвая зона, и начинает с нуля — лучше при дрейфе.",
+    [UI_MENU_STICK_SHAPE_AXIS] = "По осям", [UI_MENU_STICK_SHAPE_ROUND] = "Круглая",
+    [UI_MENU_STICK_CALIBRATE] = "Калибровать центр стиков",
+    [UI_MENU_STICK_CALIBRATE_DESC] = "Отпустите оба стика и нажмите: в течение секунды измеряется положение покоя каждого "
+                                     "стика, и оно становится его центром. Помогает, если стик всегда уводит в одну "
+                                     "сторону; остальное закрывает мёртвая зона.",
+    [UI_MENU_STICK_CALIBRATING] = "отпустите стики...", [UI_MENU_STICK_CALIBRATED] = "сохранено",
+    [UI_MENU_STICK_MOVED] = "стик сдвинулся, ещё раз", [UI_MENU_STICK_NO_PAD] = "нет контроллера",
+    [UI_MENU_STICK_CLEAR] = "Сбросить калибровку стиков",
+    [UI_MENU_STICK_CLEAR_DESC] = "Забыть измеренные центры: центр каждого стика там, где его сообщает контроллер.",
+    [UI_MENU_STICK_LEGEND] = "Серая точка: стик. Голубая: что видит игра. Кольцо или квадрат: мёртвая зона. "
+                             "Крест: откалиброванный центр.",
 
     [UI_BINDS_HELP] = "Выделенные пункты можно очистить клавишей Delete.",
     [UI_BINDS_COL_KEY1] = "Клавиша 1", [UI_BINDS_COL_KEY2] = "Клавиша 2", [UI_BINDS_COL_PAD] = "Контроллер",
@@ -586,6 +893,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_PAD_ZR] = "Правый курок",
     [UI_PAD_CROSS] = "Крест", [UI_PAD_CIRCLE] = "Круг", [UI_PAD_SQUARE] = "Квадрат", [UI_PAD_TRIANGLE] = "Треугольник",
 
+    [UI_MENU_LANG_GROUP] = "Язык",
     [UI_MENU_MENU_LANG] = "Язык меню", [UI_MENU_MENU_LANG_DESC] = "Язык этого меню и индикатора.",
     [UI_MENU_MENU_LANG_AUTO] = "Автоматически (из Windows)",
 
@@ -598,6 +906,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "Выкл.", [UI_MENU_PREEMPT_ON] = "Вкл.", [UI_MENU_PREEMPT_INHERIT] = "Только наследование",
     [UI_MENU_REPLAY_ASYNC] = "Подготовка кадра для GPU в отдельном потоке",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Кадр для GPU готовится в отдельном потоке, а не в потоке игры. Добавляет до одного кадра задержки.",
+    [UI_MENU_MIRROR_COW] = "Снимок данных GPU при отправке",
+    [UI_MENU_MIRROR_COW_DESC] = "При подготовке кадра в отдельном потоке: данные вершин и буферов каждого кадра остаются такими, какими были при отправке, и модели не вытягиваются в шипы в начале поворота камеры при больших толпах. Стоит около 1 мс на кадр.",
     [UI_MENU_FREE_CORES] = "Ограничение виртуальных ядер",
     [UI_MENU_FREE_CORES_DESC] = "На каждом виртуальном ядре работает один поток, как на консоли.",
     [UI_MENU_TIMER_1MS] = "Таймер Windows 1 мс",
@@ -637,7 +947,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BIND_SKIP] = "Пропуск повторных привязок",
     [UI_MENU_BIND_SKIP_DESC] = "Оптимизация: пропускает неизменившиеся привязки.",
     [UI_MENU_SHADER_MEMO] = "Память шейдеров", [UI_MENU_SHADER_MEMO_DESC] = "Оптимизация: запоминает поиск шейдеров.",
-    [UI_MENU_PIPE_MEMO] = "Память конвейера", [UI_MENU_PIPE_MEMO_DESC] = "Оптимизация: повторяет конвейер прошлой отрисовки, если её состояние не изменилось.",
+    [UI_MENU_PIPE_MEMO] = "Память конвейера", [UI_MENU_PIPE_MEMO_DESC] = "Оптимизация: повторяет конвейер прошлой или недавней отрисовки, если её состояние не изменилось.",
+    [UI_MENU_DYN_DELTA] = "Разница динамического состояния", [UI_MENU_DYN_DELTA_DESC] = "Оптимизация: записывает только то динамическое состояние, что изменилось с прошлой отрисовки.",
     [UI_MENU_TEX_MEMO] = "Память привязок текстур", [UI_MENU_TEX_MEMO_DESC] = "Оптимизация: запоминает дескрипторы текстур между отрисовками.",
     [UI_MENU_DESC_TEMPLATE] = "Шаблоны дескрипторов",
     [UI_MENU_DESC_TEMPLATE_DESC] = "Оптимизация: обновляет дескрипторы пачками.",
@@ -685,6 +996,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_TEMP] = "Температура", [UI_MENU_OV_POWER] = "Мощность", [UI_MENU_OV_CLOCK] = "Частота",
     [UI_MENU_OV_NONE] = "-",
     [UI_MENU_OV_REPLAY] = "Подготовка кадра для GPU", [UI_MENU_OV_GPU_TIME] = "Занятость GPU за кадр",
+    [UI_MENU_OV_PRESENT_TIME] = "Вывод на GPU за кадр",
+    [UI_MENU_OV_GPU_GAME] = "Загрузка GPU игрой",
     [UI_MENU_OV_PIPE_WAIT] = "Ожидания конвейеров",
     [UI_MENU_OV_SHADER_WAIT] = "Ожидания шейдеров", [UI_MENU_OV_TEX_UPLOADS] = "Загрузки текстур",
     [UI_MENU_OV_FMT_PCT] = "%.0f%%", [UI_MENU_OV_FMT_TEMP] = "%.0f °C", [UI_MENU_OV_FMT_POWER] = "%.0f Вт",
@@ -695,6 +1008,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
     [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%", [UI_MENU_OV_SCALE_NONE] = "нет (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "билинейное",
+    [UI_MENU_OV_UPSCALER] = "Апскейлер", [UI_MENU_OV_TUP_DLAA] = "NVIDIA DLAA", [UI_MENU_OV_TUP_OFF] = "выкл.",
+    [UI_MENU_OV_FMT_TUP_PENDING] = "%s (%s после перезапуска)",
 };
 
 #define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}

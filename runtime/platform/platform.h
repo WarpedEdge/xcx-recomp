@@ -42,6 +42,8 @@ uint32_t plat_thread_prefer_fast_cores(void);
 // Nothing on Linux.
 void plat_power_full_speed(void);
 uint64_t plat_thread_cpu_ns(uint32_t tid);  // CPU time of the thread with id tid (plat_thread_id) so far; 0 unknown
+uint64_t plat_thread_busy_ns(uint32_t tid); // the same, exact enough for one frame (Windows: cycle count; Linux: the
+                                            // thread's CPU clock); 0 unknown. One caller thread (no lock)
 // The logical processors the process may use (bit n = processor n, the first 64), into *all, and the lowest of each
 // physical core among them into *first; returns the number of physical cores, 0 when unknown.
 int plat_cpu_cores(uint64_t *all, uint64_t *first);
@@ -208,6 +210,14 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr));
 // Starts this program again with the same arguments and ends this process with the new one's exit code (Windows), or
 // replaces this process with it (Linux). Environment changes made before the call are passed on.
 _Noreturn void plat_reexec(void);
+// Starts another copy of this program (this executable's own path, the same arguments) and returns at once, this
+// process going on; 1 when it started. The copy gets this process's environment with set ("NAME=value", or NULL)
+// added and the names in drop (NULL-terminated, or NULL) removed, built for the copy alone: this process's own
+// environment isn't changed, so threads reading it meanwhile see nothing move. It inherits no handles or descriptors.
+// For a restart: the copy waits for this process to end (plat_wait_process_exit) before it does anything.
+int plat_start_copy(const char *set, const char *const *drop);
+// Waits up to ms for process pid to end; 1 when it has (or there is no such process), 0 when it still runs.
+int plat_wait_process_exit(uint32_t pid, uint32_t ms);
 
 // A crash goes to fn, which reports it and must end the process. The write-fault hook above runs first.
 // - A fault in this executable's own code (an access violation, an illegal instruction, a division by zero, a stack
@@ -289,6 +299,15 @@ static inline int64_t plat_ftell64(FILE *f) { return (int64_t)ftello(f); }
 void plat_file_delete(const char *path);
 int plat_file_truncate(const char *path, uint64_t size);  // 1 on success
 int64_t plat_file_size(const char *path);                 // bytes of a file, -1 when missing or unreadable
+// Size and last-write time (nanoseconds since an arbitrary epoch, comparable only with itself) of a file; 0 when
+// missing or unreadable.
+int plat_file_stat(const char *path, int64_t *size, int64_t *mtime_ns);
+// What copy tools can't carry over from another file: id[0] its change time (metadata or contents; Windows ChangeTime,
+// Linux st_ctime), id[1] and id[2] the file's identity on its volume (Windows FileId, Linux st_ino), id[3] the volume
+// (Windows serial number, Linux st_dev). 0 when the file can't be read or isn't on a file system known to keep both
+// (Windows: NTFS and ReFS; Linux: ext4, btrfs, xfs, f2fs, zfs, bcachefs, tmpfs, overlayfs; not FAT, exFAT or network
+// shares): then nothing short of reading the file says whether it changed.
+int plat_file_identity(const char *path, uint64_t id[4]);
 int plat_file_set_readonly(const char *path, int on);     // sets or clears the read-only attribute; 1 on success
 // A file that only grows and other processes may read meanwhile: each write lands whole at its end, from any thread,
 // and reaches the file even if the process dies right after (no user-space buffer, no flush to the disk).
@@ -403,9 +422,10 @@ void plat_load_close(PlatLoad *l);
 // Since the previous call on l (the first call gives -1): CPU use of the machine and of this process, percent of all
 // logical processors, and the hottest ACPI thermal zone in degrees Celsius.
 void plat_cpu_load(PlatLoad *l, float *total_pct, float *proc_pct, float *temp_c);
-// Since the previous call on l: the busiest GPU engine type in percent (as Task Manager shows it), and the adapter's
-// dedicated memory in use in MB. Any GPU vendor.
-void plat_gpu_load(PlatLoad *l, float *load_pct, float *vram_used_mb);
+// Since the previous call on l: the busiest GPU engine type in percent (as Task Manager shows it: every process's use,
+// the desktop compositor's included), the same for this process's use alone (-1 where the system gives no share per
+// process), and the adapter's dedicated memory in use in MB. Any GPU vendor.
+void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_used_mb);
 // Physical memory in MB: in use and installed on the machine, and this process's working set.
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the

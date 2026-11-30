@@ -90,6 +90,15 @@ From the repository root, in PowerShell. Every step that depends on the game ver
    `--patches` builds in the frame-rate, resolution and other patch sets, switchable at run time. The link copies
    `SDL3.dll`, `libiconv-2.dll` and `libopus-0.dll` next to the exe.
 
+   To lift again and again into the same `generated\<ver>`, add `--emit-cache` to every lift: gen.py then emits only
+   the chunks whose inputs changed since the last lift with it, and keeps the rest. On 2.0.0 that is
+   about 1 s with nothing changed and 3-6 s after a patch edit, against a full lift of 18 s on a 16-core CPU (AMD
+   Ryzen 9 9950X3D) or 25 s on an 8-core one (Ryzen 7 7800X3D). Each module folder
+   gets `.emit-cache.json`, which keys every chunk on the generator's code, options and Python and numpy versions, the
+   module's bytes and function starts, the chunk's functions, and the patch sites and spin waits in its address range
+   with their set numbers. A chunk file changed or deleted since the last lift is emitted again. The output is the
+   same as a full lift's; a lift without the option emits everything, as before. Run one lift at a time per folder.
+
 6. Prepare the shaders (once per build folder and translator). It needs `refs\MacNativeGames` (`tools\fetch_refs.sh`)
    for the shared shader list:
 
@@ -108,7 +117,8 @@ From the repository root, in PowerShell. Every step that depends on the game ver
    ```
 
 Settings live in `xcx.ini` next to `xcx.exe` ([xcx.ini.example](../xcx.ini.example) lists them). Saves go to
-`build\profile` for `v121` and `build\profile-<ver>` for other versions (`build_game.py --profile` changes it).
+`build\profile` for `v121` and `build\profile-<ver>` for other versions (`build_game.py --profile` changes it); a `profile` folder next to `xcx.exe`, `XCX_PROFILE_DIR` in `xcx.ini` or the environment, or `--profile` on
+the command line takes precedence, in that order from weakest to strongest).
 
 ### Portable folder
 

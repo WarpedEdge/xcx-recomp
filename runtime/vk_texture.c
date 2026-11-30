@@ -54,6 +54,8 @@ typedef struct Tex {
     struct Tex *next_at;          // other entries at the same storage address
     uint8_t gpu_dirty;            // mirrored, and the GPU wrote the image after the last write-back to the storage
     uint32_t gpu_gen;             // page generation when the GPU write that set gpu_dirty was recorded
+    uint32_t cover_gen;           // asynchronous replay: the first submit baseline (vk_texture_submit_baseline) that
+                                  // covered its storage while in owned[]; 0: none since it was listed
     uint64_t gpu_seq;             // order of that GPU write among all of them (gpu_writes)
     uint64_t gpu_fence;           // fence of the submission that made that write (0: not recorded in one)
     uint64_t wr_fence;            // any entry: newest submission recorded to write its image (render, copy, clear,
@@ -67,6 +69,7 @@ typedef struct Tex {
     uint64_t rb_fence;            // the submission whose end copied the image to rb; rb is its content once it is done
     uint32_t rd_epoch;            // map_epoch when rd_ok was found (write_back)
     uint8_t rd_ok;                // its storage was readable then
+    uint32_t rd_unmap;            // mem_unmapped's mark when rd_ok was found or last confirmed
     uint32_t wt_n;                // WriteTexels into the storage since the last upload
     struct Tex *rel_prev, *rel_next;   // while released: the list of released entries, oldest first
 } Tex;
@@ -99,6 +102,7 @@ static nvn_hmap samplers = {.klen = sizeof(samp_par)};
 static int nreleased;
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
 static uint64_t n_uploads, n_reuploads;
+static uint64_t trim_released(int all);
 // Re-uploads since the last perf line (tex_lock): all, and those of textures a WriteTexels wrote since their last upload.
 static uint64_t ru_n, ru_bytes, ru_ns, ru_wt_n, ru_wt_bytes, ru_wt_ns;
 // XCX_TEX_ALIAS (default on; =0: a new image over live storage starts empty): a new descriptor over the storage of a
@@ -121,6 +125,9 @@ static int nrbq, crbq;
 // of the ~13 write-backs per frame cut the city from 143 to about 80 fps (issue 37).
 static uint32_t map_epoch = 1;
 static uint64_t n_rb_copies, n_rb_used, n_rb_sync;   // readbacks recorded, write-backs from them, synchronous ones
+static uint64_t n_late;   // asynchronous replay: renders whose storage the game rewrote between submit and record
+static uint64_t n_base, n_base_checks;   // submit baselines since the last log line, and their storage checks
+
 
 static void rbq_remove(struct Tex *e);
 // Bumped whenever the entry a slot resolves to can change: an entry created or destroyed, released or taken back into
@@ -424,6 +431,13 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init, int opti
     if (!img) {
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         VkResult r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+        // Out of memory: drop every released texture that has its own memory (trim_released), free the dropped
+        // images no submission uses any more (vk_mem_collect) and try once more. Memory a submission in flight still
+        // uses comes back when it retires, so a later lookup of this texture can succeed where this one fails.
+        if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && trim_released(1)) {
+            vk_mem_collect();
+            r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+        }
         if (r != VK_SUCCESS) {
             log_limited(&n_failed, "image creation failed (%d): nvn fmt %#x %ux%ux%u target %d levels %u layers %u", (int)r,
                         d->format, w, h, depth, d->target, levels, layers);
@@ -499,6 +513,7 @@ static void own_remove(Tex *e) {
             break;
         }
     e->listed = 0;
+    __atomic_store_n(&e->cover_gen, 0, __ATOMIC_RELAXED);
     plat_mutex_unlock(&owned_lock);
 }
 
@@ -544,8 +559,62 @@ static void destroy_tex(Tex *e) {
 // Dropping all of them at once when the count passed 4096 destroyed thousands of images in one frame: 333-422 ms
 // frames every 40-50 s on a GTX 1050 Ti, then the textures still in use were created and uploaded again.
 #define RELEASED_MAX 2048
+
+// VRAM pressure (issue #211, a 2 GB GeForce 920MX): the released entries above keep their own device memory, and
+// nothing weighed them against the VRAM budget. Once device-local memory was spent, new images failed with
+// VK_ERROR_OUT_OF_DEVICE_MEMORY, the driver paged the rest, and a submit ended in VK_ERROR_DEVICE_LOST. So while use
+// passes TRIM_HIGH percent of the budget (vk_mem_vram), released entries with their own memory go, oldest first,
+// until the bytes dropped bring use down to TRIM_LOW percent. Their memory returns once their last submission
+// retires (destroy_tex defers it). The check runs at a release at most every TRIM_PERIOD_MS, and at once when an
+// image cannot be created (trim_released with all set drops every released entry with its own memory).
+#define TRIM_HIGH 90
+#define TRIM_LOW 80
+#define TRIM_PERIOD_MS 250
+static uint64_t trim_n, trim_bytes, trim_last_ns;   // tex_lock (trim_last_ns: racy, a throttle only)
+
+static uint64_t own_bytes(const Tex *e) {
+    VkCtx *c = vk_ctx();
+    if (!e->alloc || !c) return 0;
+    VmaAllocationInfo ai;
+    vmaGetAllocationInfo(c->vma, e->alloc, &ai);
+    return ai.size;
+}
+
+static uint64_t trim_released(int all) {
+    uint64_t used, budget, goal = 0;
+    int exact;
+    if (!all) {
+        uint64_t now = plat_now_ns();
+        if (now - trim_last_ns < (uint64_t)TRIM_PERIOD_MS * 1000000u) return 0;
+        trim_last_ns = now;
+        if (!vk_mem_vram(&used, &budget, &exact) || used <= budget / 100 * TRIM_HIGH) return 0;
+        goal = used - budget / 100 * TRIM_LOW;
+    }
+    uint64_t dropped = 0, n = 0;
+    lock();   // recursive: the callers mostly hold it already
+    for (Tex *e = rel_head, *nx; e && (all || dropped < goal); e = nx) {
+        nx = e->rel_next;
+        uint64_t b = own_bytes(e);
+        if (!b) continue;   // bound to pool memory: dropping it frees nothing
+        destroy_tex(e);
+        dropped += b, n++;
+    }
+    trim_n += n, trim_bytes += dropped;
+    uint64_t tn = trim_n, tb = trim_bytes;
+    unlock();
+    if (n) {
+        static volatile int32_t logged;
+        if (plat_inc32(&logged) <= 16)
+            rt_log("vk: VRAM %s: dropped %llu released textures (%.1f MiB of their own memory; %llu, %.0f MiB so far)",
+                   all ? "exhausted" : "nearly full", (unsigned long long)n, dropped / 1048576.0,
+                   (unsigned long long)tn, tb / 1048576.0);
+    }
+    return dropped;
+}
+
 static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
+    trim_released(0);
 }
 
 // ---------------------------------------------------------------- uploads
@@ -938,6 +1007,52 @@ static int rb_capable(const Tex *e) {
     return !e->f.astc_bw && !e->f.expand_rgb && !e->f.depth && !e->f.stencil && e->t.L.size;
 }
 
+// Asynchronous replay (vk_backend.c): the game submits and goes on, up to a frame ahead of the replay, and may write the
+// storage of a target the submission renders before the replay records that render. Dated at the record (gpu_written),
+// those CPU writes counted as older than the render, so the write-back after the game's next fence wait copied the
+// render's texels over them; with the synchronous replay the record is the submit and they count as newer. Since the
+// luminance meter (issue 37) about a dozen small targets go back to their storage after every fence wait. So at each
+// submit the game thread stamps the CPU writes so far into the small targets in owned[] (vk_texture_submit_baseline),
+// and the replay of that submission dates its renders into those targets to the submit (render_gen): the write-backs
+// then leave alone storage written after the submit, as the synchronous replay does. A target not in owned[] at the
+// submit keeps the generation of the record. replay_base: the baseline of the submission being replayed (0: none, or the
+// synchronous replay).
+static uint32_t replay_base;
+
+uint32_t vk_texture_submit_baseline(void) {
+    if (!__atomic_load_n(&nowned, __ATOMIC_ACQUIRE)) return vk_mem_gen_mark();
+    plat_mutex_lock_shared(&owned_lock);
+    uint64_t checks = 0;
+    for (int i = 0; i < nowned; i++) {
+        uint32_t now;
+        if (owned[i]->t.L.size <= WB_SMALL) storage_rewritten(owned[i], 0, &now), checks++;   // stamps the writes so far
+    }
+    __atomic_add_fetch(&n_base, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&n_base_checks, checks, __ATOMIC_RELAXED);
+    uint32_t g = vk_mem_gen_mark();
+    for (int i = 0; i < nowned; i++) {
+        uint32_t z = 0;
+        if (owned[i]->t.L.size <= WB_SMALL)
+            __atomic_compare_exchange_n(&owned[i]->cover_gen, &z, g, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+    plat_mutex_unlock_shared(&owned_lock);
+    return g;
+}
+
+void vk_texture_replay_base(uint32_t base) { __atomic_store_n(&replay_base, base, __ATOMIC_RELEASE); }
+
+// tex_lock held: e->gpu_gen for a render the submission being recorded makes into mirrored e.
+static void render_gen(Tex *e) {
+    uint32_t base = __atomic_load_n(&replay_base, __ATOMIC_ACQUIRE), cov = __atomic_load_n(&e->cover_gen, __ATOMIC_RELAXED);
+    if (!base || !cov || cov > base || e->t.L.size > WB_SMALL) {
+        storage_rewritten(e, 0, &e->gpu_gen);   // CPU writes up to here are older than this render
+        return;
+    }
+    uint32_t now;
+    if (storage_rewritten(e, base, &now) == 1) n_late++;   // the write-back will leave the storage alone
+    e->gpu_gen = base;
+}
+
 void vk_texture_gpu_written(const tex_t *t) {
     if (!t || !t->mem) return;
     vk_exec_frame_written(t);
@@ -950,7 +1065,7 @@ void vk_texture_gpu_written(const tex_t *t) {
         if (f > e->wr_fence) e->wr_fence = f;
         if (e->pub.mirrored) {
             e->gpu_dirty = 1;
-            storage_rewritten(e, 0, &e->gpu_gen);   // CPU writes up to here are older than this render
+            render_gen(e);
             e->gpu_seq = ++gpu_writes;
             e->gpu_fence = vk_exec_recording_fence();
             if (e->t.L.size <= WB_SMALL) {
@@ -1454,8 +1569,11 @@ void vk_texture_new_submit(void) {
     if (f / 20 != wb_log_at && (n_rb_copies | n_rb_used | n_rb_sync)) {
         wb_log_at = f / 20;
         rt_log("vk: frame %llu: small targets copied to host memory at their submission %llu, written back from there "
-               "%llu, written back with a copy the CPU waited for %llu", (unsigned long long)f * 60,
-               (unsigned long long)n_rb_copies, (unsigned long long)n_rb_used, (unsigned long long)n_rb_sync);
+               "%llu, written back with a copy the CPU waited for %llu; rewritten between submit and record so far %llu; submit baselines %llu, %.1f checks each",
+               (unsigned long long)f * 60, (unsigned long long)n_rb_copies, (unsigned long long)n_rb_used,
+               (unsigned long long)n_rb_sync, (unsigned long long)n_late, (unsigned long long)n_base,
+               n_base ? (double)n_base_checks / (double)n_base : 0.0);
+        n_base = n_base_checks = 0;
         n_rb_copies = n_rb_used = n_rb_sync = 0;
     }
     if ((rt_trace & RT_TRACE_PERF) && f != log_at && tex_alias > 0) {
@@ -1709,8 +1827,11 @@ static int rb_ready(const Tex *e) {
 }
 
 static void write_back(Tex *e) {
-    // Storage the host has stopped mapping since the texture was made (upload skips it the same way) takes no copy
+    // Storage the host has stopped mapping since the texture was made (upload skips it the same way) takes no copy. Asked
+    // again after a pool's end or remap, or when guest pages under the storage were decommitted or made read-only or
+    // no-access (a heap shrink or UnmapPhysicalMemory, issue 232: the copy then faulted on a decommitted page).
     uint32_t ep = __atomic_load_n(&map_epoch, __ATOMIC_ACQUIRE);
+    if (mem_unmapped((uint64_t)(uintptr_t)e->t.mem, e->t.L.size, &e->rd_unmap)) e->rd_epoch = 0;
     if (e->rd_epoch != ep)
         e->rd_ok = (uint8_t)(e->t.L.size && plat_mem_readable((uint64_t)(uintptr_t)e->t.mem, e->t.L.size)), e->rd_epoch = ep;
     if (!e->rd_ok) {
@@ -2085,12 +2206,36 @@ void vk_sampler_dlss_bias(float b) {
     unlock();
 }
 
+// Forced anisotropic filtering (XCX_ANISO, aniso.c): a mipmapped, linearly minified sampler takes this max anisotropy in
+// place of the game's. A compare sampler (a shadow map) gains nothing from it, a min/max reduction sampler ignores
+// filtering, and the point sampler a depth texture read without compare gets has no linear minification left; all of
+// those keep the game's value. 0 leaves every sampler as the game made it.
+static float aniso_force;
+
+static int aniso_applies(const samp_par *p) {
+    return !p->cmp_mode && !p->reduction &&
+           (p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_NEAREST || p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR);
+}
+
+void vk_sampler_aniso(float level) {
+    lock();
+    if (level != aniso_force) {
+        aniso_force = level;
+        // The samplers made so far stay alive until shutdown, as after a DLSS bias change: a recorded submission may
+        // still name them. Only the slots' cached handles are dropped.
+        for (int i = 0; i < nsslots; i++) sslots[i].s = sslots[i].sp = VK_NULL_HANDLE;
+        samp_gen++;
+    }
+    unlock();
+}
+
 // Caller holds the lock.
 static VkSampler sampler_for(VkCtx *c, const samp_par *s) {
     samp_par k;
     memset(&k, 0, sizeof k);
     k = *s;
     if (dlss_bias != 0 && dlss_biased(&k)) k.lod_bias += dlss_bias;   // part of the key: samplers live until shutdown
+    if (aniso_force >= 2 && aniso_applies(&k)) k.aniso = aniso_force;
     VkSampler v = (VkSampler)nvn_hm_get(&samplers, &k);
     if (!v) {
         v = make_sampler(c, &k);

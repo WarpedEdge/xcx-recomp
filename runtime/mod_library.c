@@ -4,6 +4,7 @@
 //   mods/<id>/romfs/...      a game-file mod (runtime/romfs_mods.c), on when listed in romfs-enabled.txt
 //   mods/<id>/mod.ini ...    a Lua mod (runtime/mod_package.c), listed in catalog.txt, on when in enabled.txt
 //   mods/<id>/library.ini    name, author, version and kind of a mod either manager installed
+//   mods/<anything else>     a mod unpacked there by hand, moved to mods/<id>/romfs when the library is read (normalise)
 //
 // Jobs run one at a time on a thread of their own: the index download, an install (download, size and SHA-256
 // check, unpack into mods/.install-<id>, then a rename to mods/<id>) or a removal. The menu reads a copy of the
@@ -36,6 +37,8 @@ typedef struct { char name[32]; char sha256[65]; uint64_t size; } LuaFile;
 typedef struct {
     ModLibRow row;
     char url[400], sha256[65], path[128];
+    char download[16], archive[16];   // "manual" / "zip", "rar": entries of index format 3 this list can't install
+    int has_parts;
     int nfiles;
     LuaFile files[LUA_FILES];
 } Entry;
@@ -58,7 +61,8 @@ static void set_message(int error, const char *fmt, const char *a, const char *b
 
 static int valid_id(const char *id) {
     size_t n = strlen(id);
-    if (!n || n > 64 || !islower((unsigned char)id[0])) return 0;
+    // no dot at the end: Windows drops it, so "a." would be the folder of mod "a"
+    if (!n || n > 64 || !islower((unsigned char)id[0]) || id[n - 1] == '.') return 0;
     for (size_t i = 0; i < n; i++)
         if (!islower((unsigned char)id[i]) && !isdigit((unsigned char)id[i]) && !strchr("._-", id[i])) return 0;
     return 1;
@@ -217,6 +221,8 @@ static void entry(Json *j, Entry *e) {
         STR("id", r->id) STR("kind", r->kind) STR("name", r->name) STR("author", r->author)
         STR("description", r->description) STR("notes", r->notes) STR("homepage", r->homepage)
         STR("version", r->version) STR("url", e->url) STR("sha256", e->sha256) STR("path", e->path)
+        STR("download", e->download) STR("archive", e->archive)
+        else if (!strcmp(key, "parts")) { e->has_parts = 1; skip(j, 2); }
         else if (!strcmp(key, "size")) { if (!number(j, &r->size)) skip(j, 2); }
         else if (!strcmp(key, "files")) lua_files(j, e);
         else skip(j, 2);
@@ -225,12 +231,17 @@ static void entry(Json *j, Entry *e) {
     if (!eat(j, '}')) j->bad = 1;
 }
 
-// Whether an entry is complete enough to install, by the rules of installer/mods.py.
+// Whether an entry is complete enough to install, by the rules of installer/mods.py. This list downloads one zip per
+// mod and unpacks it itself (mod_zip.c), so it refuses what only XCX Setup installs: a mod downloaded from its own
+// page ("download": "manual"), a mod in parts, and an archive other than zip. The library keeps those out of
+// index.json (format 2) and lists them in index-3.json, which this list doesn't read; the check is for an index
+// given by hand (XCX_MOD_INDEX) or a mistake in the library.
 static int usable(const Entry *e) {
     const ModLibRow *r = &e->row;
     if (!valid_id(r->id)) return 0;
     if (!strcmp(r->kind, "romfs"))
-        return valid_sha(e->sha256) && r->size && (!strncmp(e->url, "https://", 8) ||
+        return !e->download[0] && !e->has_parts && (!e->archive[0] || !strcmp(e->archive, "zip")) &&
+               valid_sha(e->sha256) && r->size && (!strncmp(e->url, "https://", 8) ||
                (!strncmp(e->url, "file:", 5) && getenv("XCX_MOD_TEST_FILES")));
     if (!strcmp(r->kind, "lua")) {
         if (!e->nfiles || e->nfiles > LUA_FILES || !e->path[0] || strstr(e->path, "..")) return 0;
@@ -308,18 +319,51 @@ static int read_list(const char *file, char (*ids)[65], int cap) {
     return n;
 }
 
-// Writes a list with id first (on) or without it (off), through a rename so the game never reads half a list.
+// Writes a list with id last (on) or without it (off), through a rename so the game never reads half a list. Other
+// lines stay as they are, comments included; id's own line goes. Last, as romfs_mods_set puts a game-file mod turned
+// on (docs/bdat-merge.md, "The report"): one rule for every list. Only romfs-enabled.txt's order decides anything
+// (which mod wins), and that list goes through romfs_mods_set; the Lua lists here are sets.
 static int write_list(const char *file, const char *id, int on) {
-    char ids[64][65];
-    int n = read_list(file, ids, 64);
-    char text[64 * 66 + 66];
-    size_t len = 0;
-    if (on) len += (size_t)snprintf(text, sizeof text, "%s\n", id);
-    for (int i = 0; i < n; i++)
-        if (strcmp(ids[i], id)) len += (size_t)snprintf(text + len, sizeof text - len, "%s\n", ids[i]);
     char path[4200];
-    plat_file_mkdir_p(root());
     join(path, sizeof path, root(), file);
+    // The most its reader takes: romfs_mods.c's maybe_reload reads LIST_CAP (4096) bytes of romfs-enabled.txt, and
+    // mod_package.c refuses an enabled.txt or catalog.txt over 2048. A mod turned on that would make the list longer
+    // is refused and the list left as it is; taking one out only shortens it, so that is refused only when the list
+    // doesn't fit here at all.
+    char text[4096];
+    size_t cap = !on ? sizeof text : !strcmp(file, "romfs-enabled.txt") ? 4096 : 2048;
+    uint64_t size = 0;
+    char *old = (char *)plat_file_read(path, &size);
+    size_t len = 0;
+    int fits = 1;
+    for (char *p = old, *e; fits && p && *p; p = e ? e + 1 : NULL) {
+        e = strchr(p, '\n');
+        if (e) *e = 0;
+        size_t n = strlen(p);
+        while (n && (p[n - 1] == '\r' || p[n - 1] == ' ')) p[--n] = 0;
+        if (!n || !strcmp(p, id)) continue;
+        if (len + n + 1 > cap) fits = 0;
+        else {
+            memcpy(text + len, p, n);
+            text[len + n] = '\n';
+            len += n + 1;
+        }
+    }
+    free(old);
+    size_t il = strlen(id);
+    if (fits && on) {
+        if (len + il + 1 > cap) fits = 0;
+        else {
+            memcpy(text + len, id, il);
+            text[len + il] = '\n';
+            len += il + 1;
+        }
+    }
+    if (!fits) {   // the whole list or nothing, as romfs_mods.c's write_lines
+        rt_log("mod library: %s would be longer than its reader takes (%zu bytes); left as it is", file, cap);
+        return 0;
+    }
+    plat_file_mkdir_p(root());
     return plat_file_write_atomic(path, text, len);
 }
 
@@ -355,12 +399,275 @@ static void ini_value(const char *text, const char *key, char *out, size_t cap) 
     }
 }
 
-typedef struct { ModLibRow *rows; int n, cap; } Scan;
+// ---- mods put in the folder by hand
+//
+// A player unpacks a mod's download into mods/ as it comes: a folder named after the mod ("Unburger Patch"), the
+// Switch SD card layout (atmosphere/contents/<title id>/romfs, <title id>/romfs, contents/<title id>/romfs) or a bare
+// romfs/. normalise moves each such folder to mods/<id>/romfs, the one layout romfs_mods.c reads, and keeps a line
+// for the Mods tab on each folder it moved or left alone. installer/mods.py, normalise, follows the same rules, so
+// XCX Setup and the game agree on the result.
+
+#define TITLE_ID "0100453019aa8000"   // Xenoblade Chronicles X: Definitive Edition
+#define SEARCH_DEPTH 4                 // folders below the top one in which a romfs folder is looked for
+#define TOP_NAMES 256                  // entries of mods/ looked at
+
+static ModLibNote notes[MODLIB_NOTES];
+static int nnotes;
+
+static void note(int error, const char *fmt, const char *a, const char *b) {
+    if (nnotes < MODLIB_NOTES) {
+        snprintf(notes[nnotes].text, sizeof notes[nnotes].text, fmt, a, b ? b : "");
+        notes[nnotes++].error = error;
+    }
+    char line[sizeof notes[0].text];
+    snprintf(line, sizeof line, fmt, a, b ? b : "");
+    rt_log("mod library: %s", line);
+}
+
+static int is_title_id(const char *s, size_t n) {
+    if (n != 16) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!isxdigit((unsigned char)s[i])) return 0;
+    return 1;
+}
+
+// The mod id made from a folder name: ASCII letters and digits lowercased, '.' and '_' kept, anything else a '-'
+// (one for a run), 'mod-' in front when it does not start with a letter, at most 64 characters. installer/mods.py,
+// slug, is the same.
+static void slug(const char *text, char out[65]) {
+    char s[300];
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)text; *p && n < sizeof s - 1; p++) {
+        char c = *p < 0x80 && (isalnum(*p) || *p == '.' || *p == '_') ? (char)tolower(*p) : '-';
+        if (c == '-' && n && s[n - 1] == '-') continue;
+        s[n++] = c;
+    }
+    s[n] = 0;
+    char *b = s;
+    while (*b && strchr("-._", *b)) b++;
+    size_t len = strlen(b);
+    while (len && strchr("-._", b[len - 1])) b[--len] = 0;
+    char t[310];
+    if (len && islower((unsigned char)b[0])) snprintf(t, sizeof t, "%s", b);
+    else snprintf(t, sizeof t, len ? "mod-%s" : "mod", b);
+    t[64] = 0;
+    len = strlen(t);
+    while (len && strchr("-._", t[len - 1])) t[--len] = 0;
+    memcpy(out, t, len + 1);
+}
+
+// The romfs folders nearest below a top folder: best is their depth, count how many, found the first one's path.
+typedef struct { char path[4200]; size_t base; int best, count; char found[4200]; } Find;
+
+static void find_in(Find *f);
+static int find_entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    Find *f = ctx;
+    if (kind != PLAT_FS_DIR) return 1;
+    size_t len = strlen(f->path), n = strlen(name);
+    if (len + n + 2 >= sizeof f->path) return 1;
+    int depth = 0;   // folders below the top one, this one included
+    for (const char *p = f->path + f->base; *p; p++) depth += *p == '/';
+    depth++;
+    f->path[len] = '/';
+    memcpy(f->path + len + 1, name, n + 1);
+    if (!strcasecmp(name, "romfs")) {
+        if (depth < f->best) { f->best = depth; f->count = 0; }
+        if (depth == f->best && f->count++ == 0) snprintf(f->found, sizeof f->found, "%s", f->path);
+    } else if (depth < f->best && depth < SEARCH_DEPTH) {
+        find_in(f);
+    }
+    f->path[len] = 0;
+    return 1;
+}
+static void find_in(Find *f) { plat_fs_list(f->path, find_entry, f); }
+
+typedef struct { int n; char *name[TOP_NAMES]; } Tops;
+
+static int top_entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)kind; (void)size;
+    Tops *t = ctx;
+    if (name[0] == '.') return 1;   // .install-, .old-: the managers' own
+    return t->n < TOP_NAMES && (t->name[t->n] = strdup(name)) != NULL ? (t->n++, 1) : 0;
+}
+
+static int by_str(const void *a, const void *b) {
+    const char *const *x = a, *const *y = b;
+    return strcmp(*x, *y);
+}
+
+typedef struct { int n, mod; char first[260]; } Count;
+static int count_entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    Count *c = ctx;
+    if (!c->n++) snprintf(c->first, sizeof c->first, "%s", name);
+    c->mod = c->n == 1 && kind == PLAT_FS_DIR && !strcasecmp(name, "mod");
+    return 1;
+}
+
+// Whether romfs holds just a folder named mod: the XCXDE mod loader's layout, romfs/mod/<game path>.
+static int is_loader(const char *romfs, char first[260]) {
+    Count c = {0};
+    plat_fs_list(romfs, count_entry, &c);
+    if (first) memcpy(first, c.first, sizeof c.first);
+    return c.n == 1 && c.mod;
+}
+
+static int exists(const char *path) { return plat_fs_kind(path) != PLAT_FS_MISSING; }
+
+// base, or base-2, base-3 ...: the first id not taken in the mods folder. The folder itself (same name but for
+// case) does not count, so on a file system that ignores case "Uncensor" becomes "uncensor".
+static void free_id(const char *base, const char *folder, char out[65]) {
+    char path[4300];
+    snprintf(out, 65, "%s", base);
+    for (int n = 2; n < 1000; n++) {
+        snprintf(path, sizeof path, "%s/%s", root(), out);
+        if (!exists(path) || (folder && !strcasecmp(out, folder))) return;
+        char suffix[8];
+        int sl = snprintf(suffix, sizeof suffix, "-%d", n);
+        snprintf(out, 65, "%.*s%s", 64 - sl, base, suffix);
+    }
+}
+
+static int move(const char *from, const char *to) { return plat_fs_rename(from, to, 1) == PLAT_FS_OK; }
+
+// Whether a folder of the mods folder holds cheat files, in one of the places cheats.c (load_mod) reads them from:
+// the game lists its cheats in the Cheats tab, and the Mods tab leaves it alone. installer/mods.py, has_cheats, is
+// the same.
+static int has_cheats(const char *top) {
+    static const char *const places[] = {"cheats", "atmosphere/contents/0100453019AA8000/cheats",
+                                         "contents/0100453019AA8000/cheats", "0100453019AA8000/cheats"};
+    char path[4400];
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof path, "%s/%s", top, places[i]);
+        if (plat_fs_kind(path) == PLAT_FS_DIR) return 1;
+    }
+    return 0;
+}
+
+// One entry of the mods folder; see the comment above.
+static void normalise_one(const char *name, int kind) {
+    char top[4200], romfs[4200], path[4300], first[260];
+    join(top, sizeof top, root(), name);
+    size_t rl = strlen(root());
+    if (kind == PLAT_FS_FILE) {
+        size_t n = strlen(name);
+        if (n > 4 && !strcasecmp(name + n - 4, ".zip"))
+            note(1, "%s in the mods folder is not read: unpack it there, or add it with Add zip in XCX Setup.%s",
+                 name, NULL);
+        return;
+    }
+    if (kind != PLAT_FS_DIR) return;
+    snprintf(path, sizeof path, "%s/mod.ini", top);
+    if (plat_fs_kind(path) == PLAT_FS_FILE) {
+        if (!valid_id(name))
+            note(1, "\"%s\" in the mods folder is not read: a Lua mod's folder name may have only lowercase letters, "
+                    "digits, '.', '_' and '-'.%s", name, NULL);
+        return;
+    }
+    int bare = !strcasecmp(name, "romfs");
+    if (bare) {
+        snprintf(romfs, sizeof romfs, "%s", top);
+    } else {
+        Find f = {.best = SEARCH_DEPTH + 1};
+        snprintf(f.path, sizeof f.path, "%s", top);
+        f.base = strlen(top);
+        find_in(&f);
+        if (!f.count) {
+            if (has_cheats(top)) return;   // a folder of cheats only is the Cheats tab's (cheats.c), not a mod
+            note(1,"\"%s\" in the mods folder is not read: it has no romfs folder or mod.ini.%s", name, NULL);
+            return;
+        }
+        if (f.count > 1) {
+            note(1, "\"%s\" in the mods folder is not read: it has more than one romfs folder. Put each mod in a "
+                    "folder of its own.%s", name, NULL);
+            return;
+        }
+        snprintf(romfs, sizeof romfs, "%s", f.found);
+    }
+    const char *rel = romfs + rl + 1;   // name/.../romfs
+    for (const char *p = rel; *p;) {
+        size_t n = strcspn(p, "/");
+        char part[17];
+        if (is_title_id(p, n) && (memcpy(part, p, 16), part[16] = 0, strcasecmp(part, TITLE_ID))) {
+            note(1, "\"%s\" in the mods folder is not read: it is made for another game (title ID %s).", name, part);
+            return;
+        }
+        p += n + (p[n] == '/');
+    }
+    const char *inner = strchr(rel, '/');   // the romfs below the top folder: "/.../romfs", or NULL when bare
+    if (valid_id(name) && inner && !strcmp(inner, "/romfs") && !is_loader(romfs, NULL)) return;   // already right
+    int generic = bare || !strcasecmp(name, "atmosphere") || !strcasecmp(name, "contents") ||
+                  is_title_id(name, strlen(name));
+    char id[65], base[65], final[4200], dst[4300];
+    if (generic) free_id("romfs-mod", NULL, id);
+    else if (valid_id(name)) snprintf(id, sizeof id, "%s", name);
+    else { slug(name, base); free_id(base, name, id); }
+    join(final, sizeof final, root(), id);
+    snprintf(dst, sizeof dst, "%s/romfs", final);
+    int made = 0, ok;
+    if (bare) {
+        ok = (made = plat_fs_mkdir(final) == PLAT_FS_OK) && move(top, dst);
+    } else if (generic) {
+        snprintf(path, sizeof path, "%s/%s", final, name);
+        char from[4400];
+        snprintf(from, sizeof from, "%s/%s", final, rel);
+        ok = (made = plat_fs_mkdir(final) == PLAT_FS_OK) && move(top, path) && move(from, dst);
+    } else {
+        ok = !strcmp(id, name) || move(top, final);
+        if (ok && strcmp(inner, "/romfs")) {
+            snprintf(path, sizeof path, "%s%s", final, inner);
+            ok = move(path, dst);
+        }
+    }
+    if (ok && is_loader(dst, first)) {
+        char tmp[4300], mod[4600];
+        snprintf(tmp, sizeof tmp, "%s/.romfs-loader", final);
+        snprintf(mod, sizeof mod, "%s/%s", tmp, first);
+        ok = move(dst, tmp) && move(mod, dst) && plat_fs_rmdir(tmp) == PLAT_FS_OK;
+    }
+    if (!ok) {
+        char detail[32];
+        snprintf(detail, sizeof detail, "error %u", plat_fs_os_error());
+        if (made) plat_fs_rmdir(final);   // only while still empty
+        note(1, "\"%s\" in the mods folder could not be moved to the layout the game reads: %s", name, detail);
+        return;
+    }
+    snprintf(path, sizeof path, "%s/library.ini", final);
+    if (!exists(path)) {
+        char text[400];
+        int n = snprintf(text, sizeof text, "name = %.90s\nauthor = \nversion = \nkind = romfs\nsource = folder\n",
+                         generic ? id : name);
+        plat_file_write(path, text, (size_t)n);
+    }
+    note(0, "\"%s\" in the mods folder is now the mod %s. Turn it on to use it.", name, id);
+}
+
+// Runs on the library thread, which alone writes notes; the view gets a copy.
+static void normalise(void) {
+    nnotes = 0;
+    Tops t = {0};
+    if (root()) plat_fs_list(root(), top_entry, &t);
+    qsort(t.name, (size_t)t.n, sizeof t.name[0], by_str);   // the order installer/mods.py goes in
+    for (int i = 0; i < t.n; i++) {
+        char path[4200];
+        join(path, sizeof path, root(), t.name[i]);
+        normalise_one(t.name[i], plat_fs_kind(path));
+        free(t.name[i]);
+    }
+    plat_mutex_lock(&lock);
+    memcpy(view.notes, notes, sizeof notes);
+    view.nnotes = nnotes;
+    publish_locked();
+    plat_mutex_unlock(&lock);
+}
+
+typedef struct { ModLibRow *rows; int n, cap, over; } Scan;   // over: mods past cap, not listed
 
 static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     Scan *s = ctx;
-    if (kind != PLAT_FS_DIR || !valid_id(name) || s->n >= s->cap) return 1;
+    if (kind != PLAT_FS_DIR || !valid_id(name)) return 1;
     char dir[4200], path[4300];
     join(dir, sizeof dir, root(), name);
     ModLibRow r = {0};
@@ -370,6 +677,10 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     snprintf(path, sizeof path, "%s/mod.ini", dir);
     if (!r.kind[0] && plat_fs_kind(path) == PLAT_FS_FILE) strcpy(r.kind, "lua");
     if (!r.kind[0]) return 1;
+    if (s->n >= s->cap) {   // counted, so the tab can say some are not listed
+        s->over++;
+        return 1;
+    }
     snprintf(r.name, sizeof r.name, "%s", name);
     snprintf(path, sizeof path, "%s/library.ini", dir);
     uint64_t sz = 0;
@@ -378,6 +689,9 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
         ini_value(ini, "name", r.name, sizeof r.name);
         ini_value(ini, "author", r.author, sizeof r.author);
         ini_value(ini, "version", r.version, sizeof r.version);
+        ini_value(ini, "group", r.group, sizeof r.group);
+        ini_value(ini, "group_name", r.group_name, sizeof r.group_name);
+        if (!valid_id(r.group)) r.group[0] = 0;
         free(ini);
     }
     r.installed = 1;
@@ -394,12 +708,16 @@ static int by_name(const void *a, const void *b) {
 // The view's rows from the index and the folder: library entries first, then mods only on disk.
 static void rescan(void) {
     static ModLibRow have[MODLIB_ROWS];
-    Scan s = {have, 0, MODLIB_ROWS};
+    Scan s = {have, 0, MODLIB_ROWS, 0};
     if (root()) plat_fs_list(root(), scan_entry, &s);
     static ModLibRow rows[MODLIB_ROWS];
-    int n = 0;
+    int n = 0, hidden = s.over;
     plat_mutex_lock(&lock);
-    for (int i = 0; i < index_count && n < MODLIB_ROWS; i++) {
+    for (int i = 0; i < index_count; i++) {
+        if (n >= MODLIB_ROWS) {
+            hidden++;
+            continue;
+        }
         ModLibRow r = index_entries[i].row;
         for (int k = 0; k < s.n; k++)
             if (!strcmp(have[k].id, r.id)) {
@@ -410,11 +728,16 @@ static void rescan(void) {
             }
         rows[n++] = r;
     }
-    for (int k = 0; k < s.n && n < MODLIB_ROWS; k++)
-        if (have[k].id[0]) rows[n++] = have[k];
+    for (int k = 0; k < s.n; k++)
+        if (have[k].id[0]) {
+            if (n < MODLIB_ROWS) rows[n++] = have[k];
+            else hidden++;
+        }
     qsort(rows, (size_t)n, sizeof *rows, by_name);
     memcpy(view.rows, rows, (size_t)n * sizeof *rows);
     view.count = n;
+    if (hidden && hidden != view.hidden) rt_log("mod library: %d mods not listed (the list holds %d)", hidden, MODLIB_ROWS);
+    view.hidden = hidden;
     publish_locked();
     plat_mutex_unlock(&lock);
 }
@@ -695,6 +1018,7 @@ static void job_thread(void *arg) {
     if (job.type == JOB_INDEX) {
         static int cleaned;
         if (!cleaned++ && root()) plat_fs_list(root(), cleanup_entry, NULL);
+        normalise();
         rescan();
         load_index();
         static int scripted;
@@ -760,6 +1084,16 @@ void modlib_remove(const char *id) {
     if (id && valid_id(id)) start(JOB_REMOVE, id);
 }
 
+void modlib_reread_enabled(void) {
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < view.count; i++)
+        if (view.rows[i].installed)
+            view.rows[i].enabled = in_list(!strcmp(view.rows[i].kind, "romfs") ? "romfs-enabled.txt" : "enabled.txt",
+                                           view.rows[i].id);
+    publish_locked();
+    plat_mutex_unlock(&lock);
+}
+
 void modlib_set_enabled(const char *id, int on) {
     if (id && valid_id(id) && root()) set_enabled_now(id, on);
 }
@@ -772,6 +1106,9 @@ static void set_enabled_now(const char *id, int on) {
     plat_mutex_unlock(&lock);
     if (!kind[0]) return;
     int ok = !strcmp(kind, "romfs") ? romfs_mods_set(id, on) : write_list("enabled.txt", id, on);
+    if (!ok)
+        set_message(1, "%s could not be turned %s: its list of mods could not be written (the log says why).", id,
+                    on ? "on" : "off");
     plat_mutex_lock(&lock);
     for (int i = 0; i < view.count; i++)
         if (!strcmp(view.rows[i].id, id) && ok) view.rows[i].enabled = on;

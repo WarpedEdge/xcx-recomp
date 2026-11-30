@@ -49,9 +49,17 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+const char *vk_dlss_mode(void);   // vk_dlss.c: "DLAA", "Quality", ... as DLSS last ran; NULL while off
+int vk_dlss_wanted(void);
+int rt_day_length_state(void);
 extern const int rt_game_version;
 extern const char rt_game_name[];   // the game version shown, "2.0.0" (tools/build_game.py)
 extern const char rt_port_version[];
+int rt_grass_available(void);
+int rt_objlod_available(void);
+int rt_objlod_status(float *now_m, float *max_m, float *busy_ms, float *budget_ms);
+int rt_crowd_available(void);
+int rt_effects_available(void);   // vk_exec_draw.c: the Effects rows apply on this build
 }
 
 // Roboto Medium (Apache-2.0, ui/fonts/LICENSE-Roboto.txt) with Latin and Cyrillic glyphs.
@@ -65,6 +73,9 @@ static const unsigned char roboto_ttf[] = {
 // ---- open state, any thread
 static std::atomic<int> g_open;     // the menu is open
 static std::atomic<int> g_reset;    // opened or closed since the last laid-out frame: drop stale input
+// The Quit Game prompt (menu_quit_prompt) is up in place of the menu: 1 it opened the menu state and closes it with No,
+// 2 it came up over the open menu and No returns there. Closing the menu ends it.
+static std::atomic<int> g_quit;
 
 // g_open, the input block and the log line change together under open_lock, so they cannot disagree when the window thread
 // (F1, Esc), the polling thread (combo) and the present path (Continue, B) race.
@@ -77,6 +88,7 @@ static int change_open(int want) {
     if (g_open.load() != open) {
         g_open.store(open);
         if(!open)mod_ui_interaction(0);
+        if (!open) g_quit.store(0);
         g_reset.store(1);
         input_menu(open);
         rt_log("menu: %s", open ? "open" : "closed");
@@ -93,6 +105,15 @@ extern "C" int menu_is_open(void) { return g_open.load(std::memory_order_relaxed
 extern "C" int menu_text_active(void) { return g_text.load(std::memory_order_relaxed); }
 extern "C" void menu_toggle(void) {   // not over a text entry: the game is waiting for its answer
     if (!g_failed_flag() && !menu_text_active()) change_open(-1);
+}
+
+// L+R+ZL+ZR held (input_quit_gate): the prompt blocks the game's input like the menu. Not over a text entry.
+extern "C" void menu_quit_prompt(void) {
+    if (g_failed_flag() || menu_text_active() || g_quit.load()) return;
+    g_quit.store(g_open.load() ? 2 : 1);
+    g_reset.store(1);   // the held combination does not press anything in the prompt
+    change_open(1);
+    rt_log("menu: quit prompt");
 }
 
 // ---- events from the window adapter, queued while the menu is open; the present path hands them to ImGui
@@ -326,7 +347,7 @@ extern "C" void menu_vk_release(void) {
 // XCX_BUG_REPORT_TEST=<frame>[:save]: at that presented frame, what "Make a bug report" does (with the save for :save,
 // whatever the opt-in row says), without opening the folder; the Advanced tab then scrolls to the button, so an
 // XCX_MENU_TEST page shot after it shows the zip's path.
-enum { TAB_SCREEN, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_MENU, TAB_ADVANCED, TAB_MODS, TAB_CHEATS, TAB_COUNT };
+enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_ADVANCED, TAB_MODS, TAB_CHEATS, TAB_COUNT };
 enum { TEST_PAGE_FRAMES = 30, TEST_SETS = 16 };
 struct TestSet { uint64_t frame; char key[64], value[64]; };
 static struct {
@@ -390,7 +411,7 @@ static void test_apply_sets(uint64_t frame) {
     }
 }
 
-// ---- the lists the Screen and Game tabs build
+// ---- the lists the Display, Graphics and Game tabs build
 enum { MAX_GPUS = 8 };
 static char g_gpu_names[MAX_GPUS][VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
 static int g_gpu_n = -1;   // -1: not listed yet
@@ -500,12 +521,13 @@ static void row_gpu(void) {
 
 // The game language: one entry per language XCX ships (a Switch code that names it), each under its own name. The
 // Switch's Portuguese is not among them, nor Russian: the game stops before the title in it (ov_system.c playable).
+// Chinese takes the codes zh-Hans and zh-Hant, which the game knows; it stops the same way with zh-CN and zh-TW.
 static void row_game_lang(void) {
     static const struct { const char *code; UiTextId name; } langs[] = {
         {"en-US", UI_MENU_LANGNAME_EN}, {"ja", UI_MENU_LANGNAME_JA}, {"fr", UI_MENU_LANGNAME_FR},
         {"de", UI_MENU_LANGNAME_DE}, {"it", UI_MENU_LANGNAME_IT}, {"es", UI_MENU_LANGNAME_ES},
         {"nl", UI_MENU_LANGNAME_NL},
-        {"zh-CN", UI_MENU_LANGNAME_ZH_HANS}, {"zh-TW", UI_MENU_LANGNAME_ZH_HANT}, {"ko", UI_MENU_LANGNAME_KO},
+        {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS}, {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT}, {"ko", UI_MENU_LANGNAME_KO},
     };
     enum { N = sizeof langs / sizeof *langs + 1 };
     const char *vals[N], *names[N];
@@ -561,24 +583,26 @@ static const char *present_note(void) {
     return note;
 }
 
-// ---- the tabs
-static void tab_screen(float scale) {
-    opt_begin("##screen", scale);
-    opt_toggle("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, UI_MENU_FULLSCREEN_DESC);
+// ---- the tabs. Each holds one kind of setting, so a new one has an obvious place: Display how the picture reaches the
+// monitor, Graphics what the game draws, Game how it plays, Sound what it sounds like.
+
+// Display: how the picture reaches the monitor (window, game resolution, presentation, frame rate, the card that draws
+// it), then its fit and brightness, HDR, and the performance overlay. What the game draws is on the Graphics tab.
+static void tab_display(float scale) {
+    opt_begin("##display", scale);
+    static const UiTextId mode[] = {UI_MENU_MODE_WINDOW, UI_MENU_MODE_BORDERLESS, UI_MENU_MODE_FULLSCREEN};
+    opt_choice("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, mode, 3, UI_MENU_FULLSCREEN_DESC);
     row_window_size();
+    row_output_res();
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
+    row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
+    static const UiTextId cut[] = {UI_MENU_CUTSCENE_30, UI_MENU_CUTSCENE_MIXED, UI_MENU_CUTSCENE_LIMIT};
+    opt_choice("XCX_CUTSCENE_30", UI_MENU_CUTSCENE_FPS, cut, 3, UI_MENU_CUTSCENE_FPS_DESC);
     row_gpu();
-    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
-    opt_choice("XCX_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
-    opt_group(UI_MENU_GRAPHICS);
-    row_output_res();
-    row_render_scale();
-    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS};
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 3, UI_MENU_UPSCALER_DESC);
+    opt_group(UI_MENU_PICTURE_GROUP);
     static const UiTextId fit[] = {UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH};
     opt_choice("XCX_PICTURE_FIT", UI_MENU_PICTURE_FIT, fit, 2, UI_MENU_PICTURE_FIT_DESC);
-    opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     opt_slider("XCX_BRIGHTNESS", UI_MENU_BRIGHTNESS, 40, 120, UI_MENU_BRIGHTNESS_DESC, 5, "%.0f %%");
     opt_group(UI_MENU_HDR_GROUP);
     opt_toggle("XCX_HDR", UI_MENU_HDR, UI_MENU_HDR_DESC);
@@ -586,25 +610,411 @@ static void tab_screen(float scale) {
     opt_slider("XCX_HDR_GAME_NITS", UI_MENU_HDR_GAME, 80, 500, UI_MENU_HDR_GAME_DESC, 5, "%.0f");
     opt_slider("XCX_HDR_UI_NITS", UI_MENU_HDR_UI, 80, 500, UI_MENU_HDR_UI_DESC, 5, "%.0f");
     opt_slider("XCX_HDR_HUE", UI_MENU_HDR_HUE, 0, 100, UI_MENU_HDR_HUE_DESC, 5, "%.0f %%");
+    opt_group(UI_MENU_OVERLAY_GROUP);
+    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
+    opt_choice("XCX_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
     opt_end();
 }
 
-static void tab_game(float scale) {
-    opt_begin("##game", scale);
-    row_fps_limit();
-    static const UiTextId cut[] = {UI_MENU_CUTSCENE_30, UI_MENU_CUTSCENE_MIXED, UI_MENU_CUTSCENE_LIMIT};
-    opt_choice("XCX_CUTSCENE_30", UI_MENU_CUTSCENE_FPS, cut, 3, UI_MENU_CUTSCENE_FPS_DESC);
-    row_game_lang();
+// Object detail range (objlod.c): metres added to every map object's LOD distance. The game's own distances run from
+// under 5 m to about 50 m, so the steps are fine at the low end and coarse above.
+static void row_object_lod() {
+    static const char *const steps[] = {"0", "10", "20", "30", "50", "75", "100", "150", "200", "300", "500", "750", "1000"};
+    enum { N = sizeof steps / sizeof *steps };
+    // a value set by hand in xcx.ini between two steps (objlod.c applies any 0..1000) joins the list in its place while
+    // it is set, so the row shows it and left / right step to the steps on either side of it
+    static char own[16], text[N + 1][24];
+    static const char *values[N + 1], *names[N + 1];
+    const char *now = cfg_value("XCX_OBJECT_LOD_RANGE");
+    char *end = NULL;
+    double v = now && *now ? strtod(now, &end) : 0;
+    bool between = end && !*end && v > 0 && v < 1000;
+    for (int i = 0; between && i < N; i++)
+        if (!strcmp(steps[i], now)) between = false;
+    int n = 0;
+    for (int i = 0; i < N; i++) {
+        if (between && atof(steps[i]) > v) {
+            snprintf(own, sizeof own, "%s", now);
+            values[n++] = own;
+            between = false;
+        }
+        values[n++] = steps[i];
+    }
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(values[i], "0")) names[i] = menu_text(UI_MENU_OBJECT_LOD_ORIGINAL);
+        else {
+            snprintf(text[i], sizeof text[i], menu_text(UI_MENU_OBJECT_LOD_STEP), values[i]);
+            names[i] = text[i];
+        }
+    }
+    opt_choice_list("XCX_OBJECT_LOD_RANGE", UI_MENU_OBJECT_LOD, values, names, n, UI_MENU_OBJECT_LOD_DESC);
+    // Adjust range to frame rate (objlod.c): Auto or Fixed, a sub-row of the range shown only above Original; under
+    // Auto the value shows the range in effect. Not on a build where the range itself is greyed out (rt_objlod_available):
+    // a sub-row only means something under its parent.
+    if (rt_objlod_available() && cfg_double("XCX_OBJECT_LOD_RANGE") > 0) {
+        static const UiTextId mode[] = {UI_MENU_OBJECT_LOD_AUTO, UI_MENU_OBJECT_LOD_FIXED};
+        float now = 0, max = 0, busy = 0, budget = 0;
+        static char note[32];
+        const char *shown = NULL;
+        if (rt_objlod_status(&now, &max, &busy, &budget) && now >= 0) {
+            snprintf(note, sizeof note, menu_text(UI_MENU_OBJECT_LOD_NOW), now);
+            shown = note;
+        }
+        opt_indent_next();
+        opt_choice("XCX_OBJECT_LOD_MODE", UI_MENU_OBJECT_LOD_MODE, mode, 2, UI_MENU_OBJECT_LOD_MODE_DESC, shown);
+    }
+}
+
+// Crowd distance (crowd.c): a multiplier on the crowd people's spawn and fade-out distances.
+static void row_crowd() {
+    static const char *const values[] = {"1", "1.5", "2", "3", "4"};
+    enum { N = sizeof values / sizeof *values };
+    static char text[N][24];
+    static const char *names[N];
+    names[0] = menu_text(UI_MENU_CROWD_ORIGINAL);
+    for (int i = 1; i < N; i++) {
+        snprintf(text[i], sizeof text[i], menu_text(UI_MENU_CROWD_STEP), values[i]);
+        names[i] = text[i];
+    }
+    opt_choice_list("XCX_CROWD_DISTANCE", UI_MENU_CROWD, values, names, N, UI_MENU_CROWD_DESC);
+}
+
+// Day length (day_length.c): real minutes a game day lasts, from the shortest day to the longest, Original (the game's
+// 24) in the middle so the player steps from it either way, and Stopped at the end. Each shows the clock's speed. A
+// value set by hand in xcx.ini between two steps (day_length.c takes any 1..1440) joins the list in its place while it
+// is set, so the row shows it with its speed and left / right step to the steps on either side of it.
+static void day_length_name(char *out, size_t n, double len) {
+    double x = 24.0 / len;
+    char sp[16], mins[16];
+    if (fabs(x * 100 - floor(x * 100 + 0.5)) < 1e-9) snprintf(sp, sizeof sp, "%g", x);   // 24, 0.5, 0.25
+    else snprintf(sp, sizeof sp, "%.2f", x);
+    snprintf(mins, sizeof mins, "%g", len);
+    snprintf(out, n, menu_text(UI_MENU_DAY_STEP), mins, sp);
+}
+
+// The Day and night rows (Day length, Dawn and dusk, Night darkness) are greyed out with a note off the game build the
+// clock's addresses are from, or when the clock didn't read as one this session (day_length.c rt_day_length_state).
+static void day_night_disable_if_off(void) {
+    int state = rt_day_length_state();
+    if (state != 1) opt_disable_next(state ? UI_MENU_DAY_NO_CLOCK : UI_MENU_NEEDS_GAME_200);
+}
+
+static void row_day_length(void) {
+    static const double steps[] = {1, 2, 3, 6, 12, 24, 48, 96, 144, 0};   // 0 = Stopped, last
+    enum { N = sizeof steps / sizeof *steps };
+    static char vals[N + 1][16], text[N + 1][48];
+    const char *values[N + 1], *names[N + 1];
+    const char *now = cfg_value("XCX_DAY_LENGTH");
+    char *end = NULL;
+    double v = now && *now ? strtod(now, &end) : 24;
+    bool own = end && !*end && v >= 1 && v <= 1440;   // a number the steps don't have (checked below)
+    for (int i = 0; own && i < N; i++)
+        if (steps[i] == v) own = false;
+    int n = 0, cur = -1;
+    for (int i = 0; i < N; i++) {
+        if (own && (steps[i] == 0 || steps[i] > v)) {   // the own value, in its place
+            snprintf(vals[n], sizeof vals[n], "%s", now);
+            day_length_name(text[n], sizeof text[n], v);
+            values[n] = vals[n], names[n] = text[n], cur = n++;
+            own = false;
+        }
+        snprintf(vals[n], sizeof vals[n], "%g", steps[i]);
+        if (steps[i] == 24) snprintf(text[n], sizeof text[n], "%s", menu_text(UI_MENU_DAY_ORIGINAL));
+        else if (steps[i] == 0) snprintf(text[n], sizeof text[n], "%s", menu_text(UI_MENU_DAY_STOPPED));
+        else day_length_name(text[n], sizeof text[n], steps[i]);
+        if (end && !*end && steps[i] == v) cur = n;   // "24.0" is Original
+        values[n] = vals[n], names[n] = text[n], n++;
+    }
+    day_night_disable_if_off();
+    opt_choice_list("XCX_DAY_LENGTH", UI_MENU_DAY_LENGTH, values, names, n, UI_MENU_DAY_LENGTH_DESC, cur);
+}
+
+// Dawn and dusk and Night darkness (dawn_dusk.c), under Day length; like it, greyed out with its note off the game
+// build the addresses are from or when the clock didn't read as one (dawn_dusk.c then gives everything back).
+static void row_dawn_dusk(void) {
+    static const char *const dd_values[] = {"original", "smoothed", "extended"};
+    const char *dd_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_DAWN_DUSK_SMOOTHED),
+                              menu_text(UI_MENU_DAWN_DUSK_EXTENDED)};
+    day_night_disable_if_off();
+    opt_choice_list("XCX_DAWN_DUSK", UI_MENU_DAWN_DUSK, dd_values, dd_names, 3, UI_MENU_DAWN_DUSK_DESC);
+    static const char *const dn_values[] = {"original", "darker", "darkest"};
+    const char *dn_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_DARK_NIGHTS_DARKER),
+                              menu_text(UI_MENU_DARK_NIGHTS_DARKEST)};
+    day_night_disable_if_off();
+    opt_choice_list("XCX_DARK_NIGHTS", UI_MENU_DARK_NIGHTS, dn_values, dn_names, 3, UI_MENU_DARK_NIGHTS_DESC);
+}
+
+// Depth of field during play (vk_bokeh.c): off, then from the faintest step to the strongest.
+static void row_bokeh() {
+    static const char *values[] = {"off", "horizon", "vista", "portrait"};
+    const char *names[] = {menu_text(UI_MENU_OFF), menu_text(UI_MENU_BOKEH_HORIZON), menu_text(UI_MENU_BOKEH_VISTA),
+                           menu_text(UI_MENU_BOKEH_PORTRAIT)};
+    opt_choice_list("XCX_BOKEH", UI_MENU_BOKEH, values, names, 4, UI_MENU_BOKEH_DESC);
+    const char *bv = cfg_value("XCX_BOKEH");   // Sky and Clouds: Sharp or Soft, sub-rows shown while it is on
+    if (!strcmp(bv, "horizon") || !strcmp(bv, "vista") || !strcmp(bv, "portrait")) {   // as vk_bokeh.c reads it
+        static const UiTextId sky[] = {UI_MENU_BOKEH_SKY_SHARP, UI_MENU_BOKEH_SKY_SOFT};
+        opt_indent_next();
+        opt_choice("XCX_BOKEH_SKY", UI_MENU_BOKEH_SKY, sky, 2, UI_MENU_BOKEH_SKY_DESC);
+        static const UiTextId clouds[] = {UI_MENU_BOKEH_CLOUDS_SHARP, UI_MENU_BOKEH_CLOUDS_SOFT};
+        opt_indent_next();
+        opt_choice("XCX_BOKEH_CLOUDS", UI_MENU_BOKEH_CLOUDS, clouds, 2, UI_MENU_BOKEH_CLOUDS_DESC);
+    }
+}
+
+// Graphics: what the game draws and how sharp it is: the console mode the game draws for (docked or handheld), the 3D
+// scene's size and upscaling, texture filtering, and how far the world's detail reaches.
+static void tab_graphics(float scale) {
+    opt_begin("##graphics", scale);
+    opt_group(UI_MENU_QUALITY_GROUP);
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("XCX_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
-    opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
+    row_render_scale();
+    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS};
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 3, UI_MENU_UPSCALER_DESC);
+    opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
+    static const UiTextId aniso[] = {UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
+                                     UI_MENU_ANISO_16X};
+    opt_choice("XCX_ANISO", UI_MENU_ANISO, aniso, 5, UI_MENU_ANISO_DESC);
+    int grass_ok = rt_grass_available(), crowd_ok = rt_crowd_available(), objlod_ok = rt_objlod_available();   // the 2.0.0 update's (grass.c, crowd.c, objlod.c)
+    // A setting that can't apply on this game build stays in the menu, greyed out with its note, like the Game tab's
+    // Day and night rows: the player sees it exists and why it is off; Object detail range's Auto/Fixed sub-row only
+    // shows under it (row_object_lod). Each row's own file decides: grass.c and crowd.c by their patch set, objlod.c by the
+    // game version and the code at its sites (one that differs on 2.0.0 shows the same note).
+    opt_group(UI_MENU_WORLD_GROUP);
+    static const UiTextId grass[] = {UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3};
+    if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_GRASS_DISTANCE", UI_MENU_GRASS, grass, 4, UI_MENU_GRASS_DESC);
+    if (!objlod_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    row_object_lod();
+    if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    row_crowd();
+    opt_group(UI_MENU_EFFECTS_GROUP);   // the 2.0.0 update's effects (vk_exec_draw.c), in alphabetical order (English)
+    int fx_ok = rt_effects_available();   // the depth of field checks the same in code (vk_bokeh.c read_setting)
+    static const UiTextId ao[] = {UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG};
+    if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_AO", UI_MENU_AO, ao, 4, UI_MENU_AO_DESC);
+    static const UiTextId bloom[] = {UI_MENU_OFF, UI_MENU_BLOOM_SOFT, UI_MENU_BLOOM_ORIGINAL, UI_MENU_BLOOM_STRONG,
+                                     UI_MENU_BLOOM_INTENSE};   // by amount, as cfg.c lists them
+    if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_BLOOM", UI_MENU_BLOOM, bloom, 5, UI_MENU_BLOOM_DESC);
+    static const UiTextId rain[] = {UI_MENU_OFF, UI_MENU_ON};   // a list like its neighbors (arrows), cfg.c's 0|1
+    if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_RAIN_DROPLETS", UI_MENU_RAIN_DROPLETS, rain, 2, UI_MENU_RAIN_DROPLETS_DESC);
+    if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);   // like its neighbours: only 2.0.0 was checked
+    row_bokeh();
     opt_end();
 }
 
+// Game: Cheats, the text languages (the game's and this menu's; the voices are on the Sound tab), and the in-game
+// clock's Day and night rows.
+static void tab_game(float scale) {
+    opt_begin("##game", scale);
+    opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
+    opt_group(UI_MENU_LANG_GROUP);
+    row_game_lang();
+    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU};
+    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, 3, UI_MENU_MENU_LANG_DESC);
+    opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
+    row_day_length();
+    row_dawn_dusk();
+    opt_end();
+}
+
+// Sound: the volume and the voices' language.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
+    static const UiTextId voice[] = {UI_MENU_GAME_LANG_AUTO, UI_MENU_VOICE_JA, UI_MENU_VOICE_EN};
+    opt_choice("XCX_VOICE_LANG", UI_MENU_VOICE_LANG, voice, 3, UI_MENU_VOICE_LANG_DESC);
     opt_end();
+}
+
+// ---- Controls: the stick rows. Calibration waits CAL_WAIT_NS (the press that started it lets go), then samples both
+// sticks' raw axes for CAL_RUN_NS; the mean of each stick becomes its XCX_STICK_CENTER_*. A spread over CAL_SPREAD on
+// any axis means a stick was touched, and nothing is saved.
+enum { CAL_IDLE, CAL_WAIT, CAL_RUN };
+static const uint64_t CAL_WAIT_NS = 400000000ull, CAL_RUN_NS = 1000000000ull, CAL_NOTE_NS = 3000000000ull;
+static const int CAL_SPREAD = 4000;
+static struct {
+    int state;
+    uint64_t start, note_until;
+    int64_t sum[4];
+    int lo[4], hi[4], n;
+    UiTextId note;
+} g_cal;
+
+static void cal_finish(UiTextId note) {
+    g_cal.state = CAL_IDLE;
+    g_cal.note = note;
+    g_cal.note_until = plat_now_ns() + CAL_NOTE_NS;
+}
+
+// One step per laid-out frame while calibrating; returns the value the button shows.
+static const char *cal_tick(void) {
+    uint64_t now = plat_now_ns();
+    if (g_cal.state == CAL_IDLE)
+        return g_cal.note_until && now < g_cal.note_until ? menu_text(g_cal.note) : "";
+    int16_t raw[4];
+    int32_t shaped[4];
+    if (!input_pad_sticks(raw, shaped)) {
+        cal_finish(UI_MENU_STICK_NO_PAD);
+        return menu_text(g_cal.note);
+    }
+    if (g_cal.state == CAL_WAIT) {
+        if (now - g_cal.start < CAL_WAIT_NS) return menu_text(UI_MENU_STICK_CALIBRATING);
+        g_cal.state = CAL_RUN;
+        g_cal.start = now;
+        g_cal.n = 0;
+        for (int i = 0; i < 4; i++) g_cal.sum[i] = 0, g_cal.lo[i] = 32767, g_cal.hi[i] = -32768;
+    }
+    for (int i = 0; i < 4; i++) {
+        g_cal.sum[i] += raw[i];
+        if (raw[i] < g_cal.lo[i]) g_cal.lo[i] = raw[i];
+        if (raw[i] > g_cal.hi[i]) g_cal.hi[i] = raw[i];
+    }
+    g_cal.n++;
+    if (now - g_cal.start < CAL_RUN_NS) return menu_text(UI_MENU_STICK_CALIBRATING);
+    for (int i = 0; i < 4; i++)
+        if (g_cal.hi[i] - g_cal.lo[i] > CAL_SPREAD) {
+            cal_finish(UI_MENU_STICK_MOVED);
+            return menu_text(g_cal.note);
+        }
+    // A center inside the default deadzone (2500 of 32767) changes nothing a player can feel, so it is not saved, and an
+    // earlier center of that stick is cleared; a stick whose deadzone is set lower keeps any offset larger than its own
+    // deadzone. Inside means what the shape tests: each axis for Per axis, the distance from the center for Round (a
+    // stick resting at 2400,2400 is past a round 2500 deadzone and needs its center). A center is saved at most
+    // INPUT_STICK_CENTER_MAX off on each axis, the most input_stick_center_parse (input_map.c) applies, so xcx.ini holds
+    // what is applied.
+    bool round = !strcmp(cfg_value("XCX_STICK_DEADZONE_SHAPE"), "round");
+    static const char *const keys[2] = {"XCX_STICK_CENTER_L", "XCX_STICK_CENTER_R"};
+    static const char *const reset_keys[2] = {"STICK_CENTER_L", "STICK_CENTER_R"};   // cfg_reset takes them without XCX_
+    static const char *const dead_keys[2] = {"XCX_STICK_DEADZONE_L", "XCX_STICK_DEADZONE_R"};
+    for (int st = 0; st < 2; st++) {
+        int cx = (int)lrint((double)g_cal.sum[st * 2] / g_cal.n), cy = (int)lrint((double)g_cal.sum[st * 2 + 1] / g_cal.n);
+        double dead = cfg_double(dead_keys[st]) / 100 * 32767;
+        double keep = dead < 2500 ? (dead < 0 ? 0 : dead) : 2500;
+        bool outside = round ? hypot((double)cx, (double)cy) > keep : abs(cx) > keep || abs(cy) > keep;
+        if (outside) {
+            const int m = INPUT_STICK_CENTER_MAX;
+            cx = cx < -m ? -m : cx > m ? m : cx;
+            cy = cy < -m ? -m : cy > m ? m : cy;
+            char v[32];
+            snprintf(v, sizeof v, "%d,%d", cx, cy);
+            cfg_set(keys[st], v);
+        } else if (cfg_is_set(keys[st])) {
+            cfg_reset(&reset_keys[st], 1);
+        }
+    }
+    opt_save_soon();
+    rt_log("menu: stick centers calibrated over %d samples: left %s, right %s", g_cal.n,
+           cfg_is_set(keys[0]) ? cfg_value(keys[0]) : "none (inside the deadzone)",
+           cfg_is_set(keys[1]) ? cfg_value(keys[1]) : "none (inside the deadzone)");
+    cal_finish(UI_MENU_STICK_CALIBRATED);
+    return menu_text(g_cal.note);
+}
+
+// Both sticks as the controller reports them and as the game sees them, side by side; nothing without a gamepad.
+static void stick_view(float scale) {
+    int16_t raw[4];
+    int32_t shaped[4];
+    if (!input_pad_sticks(raw, shaped)) return;
+    float r = 52 * scale, gap = 40 * scale, pad = 8 * scale;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    static const char *const dead_keys[2] = {"XCX_STICK_DEADZONE_L", "XCX_STICK_DEADZONE_R"};
+    static const char *const center_keys[2] = {"XCX_STICK_CENTER_L", "XCX_STICK_CENTER_R"};
+    bool round = !strcmp(cfg_value("XCX_STICK_DEADZONE_SHAPE"), "round");
+    const ImU32 ring = IM_COL32(90, 220, 245, 110), grey = IM_COL32(170, 175, 185, 255), cyan = IM_COL32(90, 220, 245, 255),
+                warn = IM_COL32(242, 168, 102, 255);
+    for (int st = 0; st < 2; st++) {
+        ImVec2 c(p.x + pad + r + st * (2 * r + gap), p.y + pad + r);
+        float k = r / 32767.0f;
+        int32_t cx, cy;
+        input_stick_center_parse(cfg_get(center_keys[st]), &cx, &cy);
+        double dead = cfg_double(dead_keys[st]) / 100;
+        float full = 32767.0f - (float)(abs(cx) > abs(cy) ? abs(cx) : abs(cy));
+        ImVec2 cc(c.x + cx * k, c.y + cy * k);
+        dl->AddCircle(c, r, ring, 48, 1.5f * scale);
+        if (round) {
+            dl->AddCircleFilled(cc, (float)(dead * full * k), IM_COL32(90, 220, 245, 28), 48);
+            dl->AddCircle(cc, (float)(dead * full * k), ring, 48, 1.0f * scale);
+        } else {   // per axis: center while both axes are under it (input_map.c stick_axis)
+            float hx = (float)(dead * (32767 - abs(cx)) * k), hy = (float)(dead * (32767 - abs(cy)) * k);
+            dl->AddRectFilled(ImVec2(cc.x - hx, cc.y - hy), ImVec2(cc.x + hx, cc.y + hy), IM_COL32(90, 220, 245, 28));
+            dl->AddRect(ImVec2(cc.x - hx, cc.y - hy), ImVec2(cc.x + hx, cc.y + hy), ring, 0, 0, 1.0f * scale);
+        }
+        float t = 5 * scale;
+        dl->AddLine(ImVec2(cc.x - t, cc.y), ImVec2(cc.x + t, cc.y), grey, 1.0f * scale);
+        dl->AddLine(ImVec2(cc.x, cc.y - t), ImVec2(cc.x, cc.y + t), grey, 1.0f * scale);
+        bool live = shaped[st * 2] || shaped[st * 2 + 1];
+        dl->AddCircleFilled(ImVec2(c.x + raw[st * 2] * k, c.y + raw[st * 2 + 1] * k), 4.5f * scale, live ? warn : grey);
+        if (live)
+            dl->AddCircleFilled(ImVec2(c.x + shaped[st * 2] * k, c.y - shaped[st * 2 + 1] * k), 4.5f * scale, cyan);
+        dl->AddText(ImVec2(c.x - r, c.y - r), grey, st ? "R" : "L");
+    }
+    ImGui::Dummy(ImVec2(2 * (2 * r + pad) + gap, 2 * (r + pad)));
+    opt_text(UI_MENU_STICK_LEGEND);
+}
+
+// The deadzone steps: whole percents 0..40 and 7.63, the default (2500 of 32767, the runtime's original deadzone).
+enum { DEAD_STEPS = 42 };
+static const char *const *dead_list(bool names) {
+    static char text[2][DEAD_STEPS][12];
+    static const char *ptr[2][DEAD_STEPS];
+    if (!ptr[0][0])
+        for (int i = 0, pct = 0; i < DEAD_STEPS; i++) {
+            const char *v = i == 8 ? "7.63" : nullptr;
+            if (v) snprintf(text[0][i], sizeof text[0][i], "%s", v);
+            else snprintf(text[0][i], sizeof text[0][i], "%d", pct++);
+            snprintf(text[1][i], sizeof text[1][i], "%s %%", text[0][i]);
+            ptr[0][i] = text[0][i], ptr[1][i] = text[1][i];
+        }
+    return ptr[names];
+}
+
+// A deadzone row: "8" and "8.0" read as the same step; a value off the list (an edited xcx.ini) shows as it is.
+static void dead_row(const char *key, UiTextId label, UiTextId desc) {
+    const char *const *values = dead_list(false);
+    double v = cfg_double(key);
+    int cur = -1;
+    for (int i = 0; i < DEAD_STEPS; i++)
+        if (fabs(strtod(values[i], nullptr) - v) < 0.001) cur = i;
+    opt_choice_list(key, label, values, dead_list(true), DEAD_STEPS, desc, cur);
+}
+
+static void stick_rows(float scale) {
+    opt_group(UI_MENU_STICK_GROUP);
+    dead_row("XCX_STICK_DEADZONE_L", UI_MENU_STICK_DEAD_L, UI_MENU_STICK_DEAD_L_DESC);
+    dead_row("XCX_STICK_DEADZONE_R", UI_MENU_STICK_DEAD_R, UI_MENU_STICK_DEAD_R_DESC);
+    static const UiTextId shapes[] = {UI_MENU_STICK_SHAPE_AXIS, UI_MENU_STICK_SHAPE_ROUND};
+    opt_choice("XCX_STICK_DEADZONE_SHAPE", UI_MENU_STICK_SHAPE, shapes, 2, UI_MENU_STICK_SHAPE_DESC);
+    if (opt_button("##stick_calibrate", UI_MENU_STICK_CALIBRATE, UI_MENU_STICK_CALIBRATE_DESC, cal_tick()) &&
+        g_cal.state == CAL_IDLE) {
+        g_cal.state = CAL_WAIT;
+        g_cal.start = plat_now_ns();
+        g_cal.note_until = 0;
+    }
+    if (cfg_is_set("XCX_STICK_CENTER_L") || cfg_is_set("XCX_STICK_CENTER_R")) {
+        if (opt_button("##stick_clear", UI_MENU_STICK_CLEAR, UI_MENU_STICK_CLEAR_DESC)) {
+            static const char *const keys[] = {"STICK_CENTER_L", "STICK_CENTER_R"};   // cfg_reset takes them without XCX_
+            cfg_reset(keys, 2);
+            opt_save_soon();
+        }
+    }
+    stick_view(scale);
+}
+
+// "in use: Right" under Automatic: the confirm button Automatic picked for the connected pad (input.c pad_layout_get),
+// so the row says which physical button confirms without opening the description (#225). NULL without a pad or when a
+// button is chosen outright.
+static const char *pad_layout_note(void) {
+    int l = input_pad_layout();
+    const char *set = cfg_value("XCX_PAD_LAYOUT");
+    if (l < 0 || (strcasecmp(set, "nintendo") == 0 || strcasecmp(set, "xbox") == 0)) return nullptr;
+    static char note[96];
+    snprintf(note, sizeof note, menu_text(UI_MENU_PAD_LAYOUT_IN_USE),
+             menu_text(l == PAD_LAYOUT_XBOX ? UI_MENU_PAD_LAYOUT_XBOX : UI_MENU_PAD_LAYOUT_NINTENDO));
+    return note;
 }
 
 static void tab_controls(float scale) {
@@ -620,22 +1030,16 @@ static void tab_controls(float scale) {
     opt_choice_list("XCX_GLYPH_APPEARANCE", UI_MENU_GLYPH_APPEARANCE, appearance_values, appearance_names, 2,
                     UI_MENU_GLYPH_APPEARANCE_DESC);
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
-    opt_choice("XCX_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC);
+    opt_choice("XCX_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     opt_toggle("XCX_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
     opt_slider("XCX_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
     opt_slider("XCX_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("XCX_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
     opt_slider("XCX_MOUSE_SENS", UI_MENU_MOUSE_SENS, 0, 10, UI_MENU_MOUSE_SENS_DESC, 0.1f, "%.1f");
+    stick_rows(scale);
     binds_rows(scale);
     opt_end();
     binds_after_page();
-}
-
-static void tab_menu(float scale) {
-    opt_begin("##menu", scale);
-    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU};
-    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, 3, UI_MENU_MENU_LANG_DESC);
-    opt_end();
 }
 
 // Built-in cheats whose description carries a warning (and their row a mark): they can break a save's progress.
@@ -858,6 +1262,10 @@ static void tab_advanced(float scale) {
     static const UiTextId preempt[] = {UI_MENU_PREEMPT_OFF, UI_MENU_PREEMPT_ON, UI_MENU_PREEMPT_INHERIT};   // 0|1|2
     opt_choice("XCX_ASYNC_PREEMPT", UI_MENU_ASYNC_PREEMPT, preempt, 3, UI_MENU_ASYNC_PREEMPT_DESC);
     opt_toggle("XCX_REPLAY_ASYNC", UI_MENU_REPLAY_ASYNC, UI_MENU_REPLAY_ASYNC_DESC);
+    if (cfg_bool("XCX_REPLAY_ASYNC")) {   // a sub-row: the snapshot exists only with the replay on its own thread
+        opt_indent_next();
+        opt_toggle("XCX_MIRROR_COW", UI_MENU_MIRROR_COW, UI_MENU_MIRROR_COW_DESC);
+    }
     opt_toggle("XCX_FREE_CORES", UI_MENU_FREE_CORES, UI_MENU_FREE_CORES_DESC);
     opt_toggle("XCX_TIMER_1MS", UI_MENU_TIMER_1MS, UI_MENU_TIMER_1MS_DESC);
     opt_toggle("XCX_FAST_CORES", UI_MENU_FAST_CORES, UI_MENU_FAST_CORES_DESC);
@@ -888,6 +1296,7 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_BIND_SKIP", UI_MENU_BIND_SKIP, UI_MENU_BIND_SKIP_DESC);
     opt_toggle("XCX_SHADER_MEMO", UI_MENU_SHADER_MEMO, UI_MENU_SHADER_MEMO_DESC);
     opt_toggle("XCX_PIPE_MEMO", UI_MENU_PIPE_MEMO, UI_MENU_PIPE_MEMO_DESC);
+    opt_toggle("XCX_DYN_DELTA", UI_MENU_DYN_DELTA, UI_MENU_DYN_DELTA_DESC);
     opt_toggle("XCX_TEX_MEMO", UI_MENU_TEX_MEMO, UI_MENU_TEX_MEMO_DESC);
     opt_toggle("XCX_DESC_TEMPLATE", UI_MENU_DESC_TEMPLATE, UI_MENU_DESC_TEMPLATE_DESC);
     opt_toggle("XCX_PUSH_SKIP", UI_MENU_PUSH_SKIP, UI_MENU_PUSH_SKIP_DESC);
@@ -955,9 +1364,9 @@ static void tab_advanced(float scale) {
     }
 }
 
-static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_SCREEN, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND,
-                                              UI_MENU_TAB_CONTROLS, UI_MENU_TAB_MENU, UI_MENU_TAB_ADVANCED, UI_MENU_TAB_MODS,
-                                              UI_MENU_TAB_CHEATS};
+static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME,
+                                              UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS, UI_MENU_TAB_ADVANCED,
+                                              UI_MENU_TAB_MODS, UI_MENU_TAB_CHEATS};
 static int g_tab;               // the tab shown
 static uint64_t g_registered_epoch;
 static char g_registered_owner[65];
@@ -1324,11 +1733,11 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
             // buttons and the tabs (up from "Continue" went to the tabs, down from the tabs to "Continue")
             opt_reserve_bottom(bottom);
             switch (k) {
-            case TAB_SCREEN: tab_screen(scale); break;
+            case TAB_DISPLAY: tab_display(scale); break;
+            case TAB_GRAPHICS: tab_graphics(scale); break;
             case TAB_GAME: tab_game(scale); break;
             case TAB_SOUND: tab_sound(scale); break;
             case TAB_CONTROLS: tab_controls(scale); break;
-            case TAB_MENU: tab_menu(scale); break;
             case TAB_ADVANCED: tab_advanced(scale); break;
             case TAB_MODS: mods_page(scale,bottom,focus_page); break;
             case TAB_CHEATS: tab_cheats(scale); break;
@@ -1357,6 +1766,32 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
     if (g_tab != TAB_ADVANCED) g_modal = false;
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
+    ImGui::End();
+}
+
+// The Quit Game prompt over the dimmed game: No has the cursor first, and B or Esc answer No as well. Yes ends the
+// process as the window's close button does (gfx_window_closed): nothing is saved, a save already being written
+// finishes first.
+static void layout_quit(uint32_t w, uint32_t h) {
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2((float)w, (float)h), IM_COL32(0, 0, 0, 120));
+    ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowFocus();
+    ImGui::Begin("##quit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextUnformatted(menu_text(UI_QUIT_CONFIRM));
+    ImGui::Spacing();
+    const char *yes = menu_text(UI_QUIT_YES), *no = menu_text(UI_QUIT_NO);
+    const ImGuiStyle &st = ImGui::GetStyle();
+    float bw = fmaxf(ImGui::CalcTextSize(yes).x, ImGui::CalcTextSize(no).x) + st.FramePadding.x * 8;
+    bool back = ImGui::Button(no, ImVec2(bw, 0));
+    if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
+    ImGui::SameLine();
+    if (ImGui::Button(yes, ImVec2(bw, 0))) {
+        rt_log("menu: quit prompt: yes");
+        gfx_window_request_close();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) back = true;
+    if (back && g_quit.exchange(0) == 1) set_open(0);
     ImGui::End();
 }
 
@@ -1477,13 +1912,29 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
-// The picture lines: the window, the game image the present shows and the 3D scene it holds (resolution.c), how the
-// present scales the image to the window (gfx_present.c, the last present), the frame limit and the presentation mode
-// in use.
+// The temporal upscaler that ran last (vk_dlss.c vk_dlss_mode): DLAA when DLSS draws at the game resolution (render
+// scale 100), DLSS with its quality mode, or off. The Scaling line is only how the present fits the picture to the
+// window, so with DLAA running it said "none (1:1)" and nothing said DLAA ran (#222). Upscaler = dlss chosen while the
+// game runs starts after a restart (vk_dlss_wanted); the line says so, as XC3's overlay does.
+static void perf_upscaler(char *b, size_t n) {
+    char run[48];
+    const char *mode = vk_dlss_mode();
+    if (mode && !strcmp(mode, "DLAA")) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_DLAA));
+    else if (mode && *mode) snprintf(run, sizeof run, "%s %s", menu_text(UI_MENU_UPSCALER_DLSS), mode);
+    else if (mode) snprintf(run, sizeof run, "%s", menu_text(UI_MENU_UPSCALER_DLSS));
+    else snprintf(run, sizeof run, "%s", menu_text(UI_MENU_OV_TUP_OFF));
+    if (!strcmp(cfg_value("XCX_UPSCALER"), "dlss") && !vk_dlss_wanted())
+        snprintf(b, n, menu_text(UI_MENU_OV_FMT_TUP_PENDING), run, menu_text(UI_MENU_UPSCALER_DLSS));
+    else snprintf(b, n, "%s", run);
+}
+
+// The picture lines: the window, the game image the present shows and the 3D scene it holds (resolution.c), the
+// temporal upscaler (perf_upscaler), how the present scales the image to the window (gfx_present.c, the last present),
+// the frame limit and the presentation mode in use.
 static void perf_picture(const MenuTarget *t, const ImVec4 &c) {
     unsigned out[2], scene[2];
     res_sizes(out, scene);
-    char v[6][64];
+    char v[7][64];
     snprintf(v[0], sizeof v[0], menu_text(UI_MENU_OV_FMT_SIZE), t->width, t->height);
     snprintf(v[1], sizeof v[1], menu_text(UI_MENU_OV_FMT_SIZE), (unsigned)t->image_w, (unsigned)t->image_h);
     snprintf(v[2], sizeof v[2], menu_text(UI_MENU_OV_FMT_SCENE), scene[0], scene[1], scene[0] * 100.0 / out[0]);
@@ -1498,14 +1949,17 @@ static void perf_picture(const MenuTarget *t, const ImVec4 &c) {
     if (hz > 0) snprintf(v[4], sizeof v[4], menu_text(UI_MENU_OV_FPS), hz);
     const char *pm = present_name(gfx_window_present_mode());
     snprintf(v[5], sizeof v[5], "%s", pm ? pm : menu_text(UI_MENU_OV_NONE));
-    static const UiTextId labels[6] = {UI_MENU_OV_WINDOW, UI_MENU_OV_OUTPUT, UI_MENU_OV_SCENE,
-                                       UI_MENU_OV_SCALING, UI_MENU_OV_LIMIT, UI_MENU_OV_PRESENT};
+    perf_upscaler(v[6], sizeof v[6]);
+    static const UiTextId labels[7] = {UI_MENU_OV_WINDOW, UI_MENU_OV_OUTPUT, UI_MENU_OV_SCENE,   UI_MENU_OV_SCALING,
+                                       UI_MENU_OV_LIMIT,  UI_MENU_OV_PRESENT, UI_MENU_OV_UPSCALER};
+    static const int order[7] = {0, 1, 2, 6, 3, 4, 5};   // the upscaler after the 3D scene it works on
     if (!ImGui::BeginTable("##perfp", 2, ImGuiTableFlags_SizingFixedFit)) return;
     float vw = 0;
     for (auto &s : v) vw = fmaxf(vw, ImGui::CalcTextSize(s).x);
     ImGui::TableSetupColumn("##p0", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("##p1", ImGuiTableColumnFlags_WidthFixed, vw);
-    for (int i = 0; i < 6; i++) {
+    for (int k = 0; k < 7; k++) {
+        int i = order[k];
         perf_label(labels[i], c);
         ImGui::TableNextColumn();
         perf_right(v[i], false);
@@ -1572,13 +2026,21 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
     // per frame, averaged over the last half second; the labels' column stretches, so the numbers end at the panel's
     // right edge, and the table still asks for no more than its widest label and number
     if (ImGui::BeginTable("##perfw", 2, ImGuiTableFlags_SizingFixedFit)) {
-        static const PerfCol c1[] = {{UI_MENU_OV_FMT_MS, 888.88f}, {UI_MENU_OV_PER_FRAME, 888.8f}};
+        static const PerfCol c1[] = {{UI_MENU_OV_FMT_MS, 888.88f}, {UI_MENU_OV_PER_FRAME, 888.8f},
+                                     {UI_MENU_OV_FMT_PCT, 100}};
         ImGui::TableSetupColumn("##w0", ImGuiTableColumnFlags_WidthStretch);
-        perf_column("##w1", c1, 2);
+        perf_column("##w1", c1, 3);
         perf_label(UI_MENU_OV_REPLAY, wait_c);
         perf_cell(UI_MENU_OV_FMT_MS, s.replay_ms);
         perf_label(UI_MENU_OV_GPU_TIME, wait_c);
         perf_cell(UI_MENU_OV_FMT_MS, s.gpu_ms);
+        perf_label(UI_MENU_OV_PRESENT_TIME, wait_c);   // not in the row above: the present's own command buffer
+        perf_cell(UI_MENU_OV_FMT_MS, s.present_ms);
+        // the GPU row at the top counts every process; this is the game's own part, so work outside it shows apart
+        if (s.gpu_game_pct >= 0) {
+            perf_label(UI_MENU_OV_GPU_GAME, wait_c);
+            perf_cell(UI_MENU_OV_FMT_PCT, s.gpu_game_pct);
+        }
         perf_label(UI_MENU_OV_PIPE_WAIT, wait_c);
         perf_cell(UI_MENU_OV_FMT_MS, s.pipe_wait_ms);
         perf_label(UI_MENU_OV_SHADER_WAIT, wait_c);
@@ -1701,6 +2163,8 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             }
         }
         plat_mutex_unlock(&text_lock);
+    } else if (open && g_quit.load()) {
+        layout_quit(t->width, t->height);
     } else if (open) {
         layout_menu(t->width, t->height, scale);
     }
