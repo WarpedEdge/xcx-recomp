@@ -15,8 +15,11 @@ UPDATE_ENTRY = 0x6660a0   # the screen's update, once per frame; X0 is the scree
 TEXT_ENTRY = 0x916d44   # the text widget's string setter every label goes through: X0 widget, X1 UTF-8 string
 LABEL_ENTRY = 0x55f548   # sets the text of the child named X1 of the layout handle X0 from a message (the screen frame's title goes through it)
 REQUEST_ENTRY = 0x928620   # asks for the Save/Load screen: X1 is the mode, 1 for Save and 0 for Load
+# At start the game checks its save slots in one function (main+0x31d8d0), which asks for them with `bl main+0x3417b8`
+# (X0 is a mask of the slots). Continue on the title screen uses what that check finds. The hook runs just before the call.
+SCAN_SITES = {0x31dabc: 0x94008f3f}
 WORDS = {REQUEST_ENTRY: 0xd10143ff, 0x55f548: 0xd10103ff, 0x6661bc: 0x2a140008, PAD_SITE: 0x52820009, ROWS_ENTRY: 0xd10703ff, OPEN_ENTRY: 0xd10243ff, TEXT_ENTRY: 0xd101c3ff,
-         UPDATE_ENTRY: 0xa9bc7bfd}
+         UPDATE_ENTRY: 0xa9bc7bfd, **SCAN_SITES}
 
 
 def verified(mod):
@@ -34,6 +37,8 @@ def site(mod, address):
     """C emitted before the instruction at address; reads registers through c->x like the other hooks."""
     if address - mod.base == PAD_SITE:
         return 'rt_save_pages_pad(c->x[19], (uint32_t)c->x[8]);'
+    if address - mod.base in SCAN_SITES:
+        return 'rt_save_pages_continue();'
     return ''
 
 
@@ -45,7 +50,7 @@ def entry(mod, address):
     if offset == UPDATE_ENTRY:
         return 'rt_save_pages_update(c);'
     if offset == OPEN_ENTRY:
-        return 'rt_save_pages_open();'
+        return 'rt_save_pages_open();'   # also puts the screen back on the page the player was last on
     if offset == TEXT_ENTRY:
         return 'rt_save_pages_text(c);'
     if offset == LABEL_ENTRY:

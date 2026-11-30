@@ -13,6 +13,14 @@ int save_pages_current(void);         // 0-based
 int save_pages_set(int page);         // clamped to the range; returns 1 when the page changed
 int save_pages_step(int delta);       // moves by delta pages with wrap-around; returns 1 when the page changed
 void save_pages_label(char *out, size_t cap);   // "Page 2/10"
+// The page the screens open on, the one the player last left them on, is kept when the page changes.
+void save_pages_remember(void);
+// A write open of slot file gamedata01..03 (a path such as "save:/sts/game/gamedata02"): the page it is on holds the
+// newest manual save, which Continue on the title screen has to read. Kept in save-pages.txt as "newest<TAB>page".
+void save_pages_note_save(const char *path);
+// Called just before the title's save check starts (recomp/save_pages.py): moves the page to the one with the newest
+// save, so the check sees its slots. The screens put the page back to the remembered one when they open.
+void rt_save_pages_continue(void);
 // A save path below the mount ("/sts/game/gamedata02" or "...gamedata02.tmb") on a page after the first becomes the
 // same name for that page's slot; returns 1 and fills out when it did. Other paths are left to the caller.
 int save_pages_remap_path(const char *rest, char *out, size_t cap);

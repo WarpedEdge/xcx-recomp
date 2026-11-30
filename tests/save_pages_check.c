@@ -119,16 +119,33 @@ int main(void) {
 
     // the page the screen was left on is kept with the names
     save_pages_set(4);
+    save_pages_remember();
     save_pages_names_format(text, sizeof text);
     save_pages_set(0);
     save_pages_names_parse(text);
     CHECK(save_pages_current() == 4, "the last page reads back: %d", save_pages_current());
     save_pages_set(0);
+    save_pages_remember();
     save_pages_names_format(text, sizeof text);
     CHECK(!strstr(text, "last"), "the first page writes no line");
     save_pages_set(3);
     save_pages_names_parse("last\t99\n");
     CHECK(save_pages_current() == 3, "a last page out of range is ignored");
+    save_pages_set(0);
+    save_pages_remember();
+
+    // the page of the newest manual save is kept too; Continue moves the page there
+    save_pages_names_parse("newest\t7\n");
+    rt_save_pages_continue();
+    CHECK(save_pages_current() == 6, "Continue moves to the newest save's page: %d", save_pages_current());
+    save_pages_names_format(text, sizeof text);
+    CHECK(strstr(text, "newest\t7\n"), "the newest save's page is written");
+    save_pages_names_parse("newest\t99\n");
+    rt_save_pages_continue();
+    CHECK(save_pages_current() == 6, "a newest page out of range is ignored");
+    save_pages_names_parse("newest\t1\n");
+    save_pages_names_format(text, sizeof text);
+    CHECK(!strstr(text, "newest"), "the first page writes no newest line");
     save_pages_set(0);
 
     // centring: a wider name needs fewer blanks before it, and none goes out of range

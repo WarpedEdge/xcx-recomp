@@ -27,6 +27,11 @@ int save_pages_step(int delta) {
     return save_pages_set(p);
 }
 
+static volatile int last_page;     // the page the Save/Load screens open on: the one the player last left them on
+static volatile int newest_page;   // the page of the newest manual save, which Continue on the title screen reads
+
+void save_pages_remember(void) { __atomic_store_n(&last_page, save_pages_current(), __ATOMIC_RELAXED); }
+
 void save_pages_label(char *out, size_t cap) {
     snprintf(out, cap, "Page %d/%d", save_pages_current() + 1, SAVE_PAGE_COUNT);
 }
@@ -76,7 +81,9 @@ void save_pages_names_parse(const char *text) {
             char *tab = strchr(buf, '\t');
             int page = atoi(buf);
             if (!strncmp(buf, "last\t", 5)) {   // the page the screen was last left on
-                if (page = atoi(buf + 5), page >= 1 && page <= SAVE_PAGE_COUNT) save_pages_set(page - 1);
+                if (page = atoi(buf + 5), page >= 1 && page <= SAVE_PAGE_COUNT) save_pages_set(page - 1), save_pages_remember();
+            } else if (!strncmp(buf, "newest\t", 7)) {   // the page of the newest manual save
+                if (page = atoi(buf + 7), page >= 1 && page <= SAVE_PAGE_COUNT) newest_page = page - 1;
             } else if (tab && page >= 1 && page <= SAVE_PAGE_COUNT) {
                 save_pages_set_name(page - 1, tab + 1);
             }
@@ -93,7 +100,8 @@ size_t save_pages_names_format(char *out, size_t cap) {
         if (w < 0 || (size_t)w >= cap - o) break;
         o += (size_t)w;
     }
-    if (save_pages_current() && cap - o > 16) o += (size_t)snprintf(out + o, cap - o, "last\t%d\n", save_pages_current() + 1);
+    if (last_page && cap - o > 16) o += (size_t)snprintf(out + o, cap - o, "last\t%d\n", last_page + 1);
+    if (newest_page && cap - o > 16) o += (size_t)snprintf(out + o, cap - o, "newest\t%d\n", newest_page + 1);
     return o;
 }
 
@@ -116,6 +124,24 @@ static void names_save(void) {
     if (!fs_host_profile_file(NAMES_FILE, path, sizeof path)) return;
     size_t n = save_pages_names_format(text, sizeof text);
     if (!plat_file_write_atomic(path, text, n)) rt_log("save pages: cannot write %s", path);
+}
+
+void save_pages_note_save(const char *path) {
+    static const char name[] = "/sts/game/gamedata0";
+    const char *rest = strchr(path, ':');
+    if (!rest || strncmp(rest + 1, name, sizeof name - 1)) return;
+    const char *d = rest + 1 + sizeof name - 1;
+    if (d[0] < '1' || d[0] > '0' + SAVE_PAGE_SLOTS || d[1]) return;   // a slot file; not its thumbnail or the auto save
+    names_load();
+    if (newest_page == save_pages_current()) return;
+    newest_page = save_pages_current();
+    names_save();
+}
+
+void rt_save_pages_continue(void) {
+    names_load();
+    save_pages_set(newest_page);
+    rt_log("save pages: the title's save check reads page %d", newest_page + 1);
 }
 
 int save_pages_remap_path(const char *rest, char *out, size_t cap) {
@@ -203,6 +229,7 @@ void rt_save_pages_pad(uint64_t scene, uint32_t pad) {
     if (delta && save_pages_step(delta)) {
         save_pages_reload(scene);
         sound_pending = 1;
+        save_pages_remember();
         names_save();   // the page is kept for the next launch
     } else if (pad & PAD_Y && !(pad & (PAD_L | PAD_R))) {
         rename_page();
@@ -315,6 +342,8 @@ void rt_save_pages_request(uint32_t mode) {
 
 void rt_save_pages_open(void) {
     names_load();
+    save_pages_set(last_page);   // Continue on the title may have moved the page to the newest save's
+    rt_log("save pages: the screen opens on page %d", last_page + 1);
     title.state = TITLE_ARMED;
     title.widget = 0;
 }
