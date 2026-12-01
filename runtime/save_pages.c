@@ -80,8 +80,8 @@ void save_pages_names_parse(const char *text) {
             if (len && buf[len - 1] == '\r') buf[len - 1] = 0;
             char *tab = strchr(buf, '\t');
             int page = atoi(buf);
-            if (!strncmp(buf, "last\t", 5)) {   // the page the screen was last left on
-                if (page = atoi(buf + 5), page >= 1 && page <= SAVE_PAGE_COUNT) save_pages_set(page - 1), save_pages_remember();
+            if (!strncmp(buf, "last\t", 5)) {   // the page the screen was last left on; the screens move to it when they open
+                if (page = atoi(buf + 5), page >= 1 && page <= SAVE_PAGE_COUNT) last_page = page - 1;
             } else if (!strncmp(buf, "newest\t", 7)) {   // the page of the newest manual save
                 if (page = atoi(buf + 7), page >= 1 && page <= SAVE_PAGE_COUNT) newest_page = page - 1;
             } else if (tab && page >= 1 && page <= SAVE_PAGE_COUNT) {
@@ -107,7 +107,10 @@ size_t save_pages_names_format(char *out, size_t cap) {
 
 #define NAMES_FILE "save-pages.txt"
 
-static void names_load(void) {   // once, when the screen first needs a name
+// Reads the file once. It never changes the current page: the page moves to the last one when a screen opens
+// (rt_save_pages_open) and to the newest save's before the title's save check (rt_save_pages_continue), at points where
+// the rows are about to be read from the files of that page.
+static void names_load(void) {
     if (names_loaded) return;
     char path[1200];
     if (!fs_host_profile_file(NAMES_FILE, path, sizeof path)) return;   // storage not up yet: try again later
@@ -120,6 +123,8 @@ static void names_load(void) {   // once, when the screen first needs a name
 }
 
 static void names_save(void) {
+    names_load();
+    if (!names_loaded) return;   // the file was not read: writing now would replace what it holds
     char path[1200], text[SAVE_PAGE_COUNT * (SAVE_PAGE_NAME_MAX * 4 + 8) + 32];
     if (!fs_host_profile_file(NAMES_FILE, path, sizeof path)) return;
     size_t n = save_pages_names_format(text, sizeof text);
@@ -218,12 +223,14 @@ static void rename_page(void) {
 static int rename_cooldown;   // hook calls (one per frame) that ignore Y after a name entry: the press that opened it is
                               // still the one the screen reports on the frame the entry returns
 
-void rt_save_pages_pad(uint64_t scene, uint32_t pad) {
-    names_load();
+uint32_t rt_save_pages_pad(uint64_t scene, uint32_t pad) {
     if (rename_cooldown > 0) {
         rename_cooldown--;
         pad &= ~(uint32_t)PAD_Y;
     }
+    // A slot's file and its thumbnail are opened one after the other: a page change between them would put the thumbnail
+    // on another slot.
+    if (fs_save_busy()) return pad & ~(uint32_t)(PAD_L | PAD_R | PAD_Y);
     int delta = pad & PAD_R ? 1 : pad & PAD_L ? -1 : 0;
     if (pad & PAD_L && pad & PAD_R) delta = 0;
     if (delta && save_pages_step(delta)) {
@@ -231,10 +238,14 @@ void rt_save_pages_pad(uint64_t scene, uint32_t pad) {
         sound_pending = 1;
         save_pages_remember();
         names_save();   // the page is kept for the next launch
-    } else if (pad & PAD_Y && !(pad & (PAD_L | PAD_R))) {
+        return 0;       // the rows were just reset: the game's cursor tests must not act on this frame's presses
+    }
+    if (pad & PAD_Y && !(pad & (PAD_L | PAD_R))) {
         rename_page();
         rename_cooldown = 30;
+        return 0;
     }
+    return pad;
 }
 
 static void title_label(Cpu *c);

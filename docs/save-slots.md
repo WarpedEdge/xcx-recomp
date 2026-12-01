@@ -22,7 +22,7 @@ All of it is in `save-pages.txt` in the profile directory, beside `save/`.
 - A name is one `page<TAB>name` line.
 - The last page is one `last<TAB>page` line (1-based). It is written on every page change and absent while the page is 1.
 - The page of the newest manual save is one `newest<TAB>page` line. It is written when the game opens a slot file for writing, and absent while the page is 1.
-- The file is read the first time the title's save check or a screen needs it, before the rows load.
+- The file is read the first time the title's save check or a screen needs it, before the rows load. Reading it does not change the page. The page moves only when a screen opens (to the last page) and before the title's save check (to the newest save's page).
 - It is not in the save folder. The game's save mount is journaled, and a file the game did not write there is dropped at the next commit.
 
 ## How it works
@@ -37,7 +37,7 @@ The generator emits the hooks for the 2.0.0 `main` only. It checks the build ID,
 
 | Site (main offset) | Hook | Use |
 | --- | --- | --- |
-| `0x6661c0` | `rt_save_pages_pad` | Reads the buttons pressed this frame. L and R change the page, Y renames it. |
+| `0x6661c0` | `rt_save_pages_pad` | Reads the buttons pressed this frame. L and R change the page, Y renames it. Its result replaces the mask the game's cursor tests read: 0 on a frame where the page changed or the name entry opened, so a press that came with it (A) cannot confirm a row. While a save is written (`fs_save_busy`) L, R and Y are taken out, so the page cannot change between a slot's file and its thumbnail. |
 | `0x6665c0` (entry) | `rt_save_pages_rows` | Writes the slot numbers on the rows and the page in the title. |
 | `0x6660a0` (entry) | `rt_save_pages_update` | Plays the page change sound the frame after the pad hook asked for it. |
 | `0x6654a0` (entry) | `rt_save_pages_open` | A screen was built. Looks for its title next. |
@@ -73,4 +73,4 @@ The pane has the layout's smaller sub-title style, so `title_label` gives it the
   5. After saving on a page other than the first, close the game and start it again. Continue should load that save.
 - [ui-testing.md](ui-testing.md) shows how the Linux checks were done with scripted presses and screenshots. They covered page changes, rename and the controller icon styles.
 
-The buttons the screen reports (this feature uses Y, L and R), the sound and the text entry are described in [ui-widgets.md](ui-widgets.md). A Y press is reported again on the frame the text entry closes, so `rt_save_pages_pad` ignores Y for 30 hook calls after one.
+The buttons the screen reports (this feature uses Y, L and R), the sound and the text entry are described in [ui-widgets.md](ui-widgets.md). A Y press is reported again on the frame the text entry closes, so `rt_save_pages_pad` takes Y out of the mask for 30 hook calls after one.

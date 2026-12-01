@@ -462,6 +462,8 @@ class Emitter:
             # An unresolved computed br re-enters the function through fb_<entry>, which switches on c->pc to any
             # instruction. A goto to a shared dispatch block inside the body instead turns every instruction into
             # a loop header, and clang's loop passes then take tens of seconds on one function.
+            if self.save_pages and save_pages.entry(mod, entry):
+                raise ValueError(f'Save pages: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):

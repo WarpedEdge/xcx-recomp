@@ -44,8 +44,11 @@ size_t save_pages_names_format(char *out, size_t cap);        // the file's cont
 void save_pages_reload(uint64_t scene);
 
 // Called from the Save/Load screen's update (recomp/save_pages.py) while its rows are loaded and no message is open;
-// scene is the screen object and pad the buttons that went down this frame, in the game's bit layout.
-void rt_save_pages_pad(uint64_t scene, uint32_t pad);
+// scene is the screen object and pad the buttons that went down this frame, in the game's bit layout. Returns the mask
+// the game goes on with: 0 on a frame where the page changed or the name entry opened (the rows were just reset, so a
+// press that came with it, such as A, must not confirm the row under the cursor), L, R and Y cleared while a save is
+// being written, and Y cleared for a while after a name entry (it is reported again when the entry closes).
+uint32_t rt_save_pages_pad(uint64_t scene, uint32_t pad);
 // Y (also the left mouse button by default) on the screen asks for a new name for the current page: the host's text
 // entry (swkbd.h text_entry_run, the one the game's character naming uses) opens over the game, and the title shows the
 // name once it is confirmed. Controllers use that entry's own keyboard.

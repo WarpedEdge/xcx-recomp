@@ -2,6 +2,7 @@
 // page range and the labels. Built and run by tests/save_pages_check.py; prints each failure and exits 1 on any.
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cpu.h"
@@ -23,6 +24,8 @@ int plat_file_write_atomic(const char *path, const void *data, size_t n) {
 int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n) { (void)req, (void)out, (void)cap; *n = 0; return 0; }
 size_t swkbd_utf8_to_utf16(const char *s, uint16_t *out, size_t cap) { size_t n = 0; while (s[n] && n < cap) out[n] = (uint8_t)s[n], n++; return n; }
 size_t swkbd_utf16_to_utf8(const uint16_t *s, size_t n, char *out, size_t cap) { size_t i = 0; for (; i < n && i + 1 < cap; i++) out[i] = (char)s[i]; out[i] = 0; return i; }
+static int save_busy;
+int fs_save_busy(void) { return save_busy; }
 void input_block(int on) { (void)on; }
 int kern_core_away(void) { return 0; }
 void kern_core_back(int *away) { (void)away; }
@@ -122,15 +125,17 @@ int main(void) {
     save_pages_remember();
     save_pages_names_format(text, sizeof text);
     save_pages_set(0);
+    last_page = 0;
     save_pages_names_parse(text);
-    CHECK(save_pages_current() == 4, "the last page reads back: %d", save_pages_current());
+    CHECK(last_page == 4 && save_pages_current() == 0, "the last page reads back, and reading does not move the page: %d %d", last_page, save_pages_current());
     save_pages_set(0);
     save_pages_remember();
     save_pages_names_format(text, sizeof text);
     CHECK(!strstr(text, "last"), "the first page writes no line");
     save_pages_set(3);
+    last_page = 3;
     save_pages_names_parse("last\t99\n");
-    CHECK(save_pages_current() == 3, "a last page out of range is ignored");
+    CHECK(last_page == 3, "a last page out of range is ignored");
     save_pages_set(0);
     save_pages_remember();
 
@@ -147,6 +152,33 @@ int main(void) {
     save_pages_names_format(text, sizeof text);
     CHECK(!strstr(text, "newest"), "the first page writes no newest line");
     save_pages_set(0);
+
+    // the pad hook: a press that comes with a page change must not reach the game's cursor tests
+    {
+        enum { A = 0x1000 };   // any other button
+        uint8_t *scene = calloc(1, SCENE_LOADING + 64);
+        save_pages_set(0);
+        uint32_t r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_R);
+        CHECK(r == 0 && save_pages_current() == 1, "R with A: the page changes and the game sees nothing: %#x page %d", r, save_pages_current());
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A);
+        CHECK(r == A && save_pages_current() == 1, "A alone goes through: %#x", r);
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_L | PAD_R);
+        CHECK(r == (A | PAD_L | PAD_R) && save_pages_current() == 1, "L and R together change nothing: %#x", r);
+        save_busy = 1;
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_R | PAD_Y);
+        CHECK(r == A && save_pages_current() == 1, "no page change or rename while a save is written: %#x page %d", r, save_pages_current());
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_L);
+        CHECK(r == A && save_pages_current() == 1, "L is ignored while a save is written: %#x", r);
+        save_busy = 0;
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_Y);
+        CHECK(r == 0 && rename_cooldown == 30, "Y opens the name entry and the game sees nothing: %#x", r);
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_Y);
+        CHECK(r == A && rename_cooldown == 29, "Y is hidden right after the entry: %#x", r);
+        rename_cooldown = 0;
+        free(scene);
+        save_pages_set(0);
+        save_pages_remember();
+    }
 
     // centring: a wider name needs fewer blanks before it, and none goes out of range
     char sp1[MAX_SPACES + 1], sp2[MAX_SPACES + 1], sp3[MAX_SPACES + 1];
