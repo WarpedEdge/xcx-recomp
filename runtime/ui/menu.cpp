@@ -3487,7 +3487,7 @@ static bool hint_wanted() {
     return avatar_beard_labels(&k, &c, &ch, &f) > 0;   // and the facial-hair numbers
 }
 
-// While the shader seed is prepared in the background (gfx_shader_prepare_start): a small line in the top
+// While the setup's shader seed is prepared in the background (gfx_shader_prepare_start): a small line in the top
 // left corner, so a player who sees objects appear late knows why and that it ends. Nothing once it is done.
 static bool prep_active(int *pct) {
     int64_t done = 0, total = 0;

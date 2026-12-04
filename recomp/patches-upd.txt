@@ -427,6 +427,29 @@ set crowd XCX_CROWD_PATCH 0
 site crowd main 3982e4 bd419261 @page:x8 bd412101 1e210800 bd419261
 site crowd main 397748 bd419261 @page:x8 bd412101 1e210800 bd419261
 
+# Pinned weather, a test hook (runtime/weather.c, XCX_WEATHER), for picture tests that need the same sky every boot. Each
+# continent has a table of weather rows. Every weather change goes through main+0xe2964 (weather manager, row id in w1,
+# a flag in w2), which checks the row against the table and applies it: called with the row of the random roll
+# main+0xe2514 (main+0xe223c, main+0xe44b8, main+0xe46c0) or of the lookup main+0xe2d00 (main+0xe3898). The
+# weather cheats patch something else, the end of the lookup main+0xe2d00 (main+0xe2d9c, mov w0, #N): the random roll
+# uses the lookup's row only when a condition byte of the weather state matches, so it leaves the roll at load free.
+# First site, the function's `mov w20, w1` (w20 holds the row from there on; x19 holds the manager, moved from x0 in
+# the prologue): stores the weather manager at page +0x138 and the row the game asked for at +0x134, then takes the row
+# at page +0x130 in place of it unless that is 0 (XCX_WEATHER=game: log only). x23 is free here: the function saved it
+# in its prologue and sets it again at main+0xe29a8, after two calls that don't read it.
+# Second site, the `ldr x8, [x19, #0x18]` right after the function's checks (the table lookup at main+0xe29d0 and the
+# row's range against the table at main+0xe29ec..e29fc; any of them failing skips the change): stores the row the
+# table accepted at page +0x140 (after the manager's 8 bytes at +0x138), so runtime/weather.c logs what the game
+# accepted, not what was pinned. Past it the function may still leave the weather as it is (the same kind of weather
+# already showing, main+0xe2a28..e2a38; main+0xe39c0 saying no). x24 is free here: the range check is its last use and
+# main+0xe2a14 loads it again.
+# Not every weather the game shows goes through main+0xe2964: main+0xe4110 (called from main+0x442f78, not traced)
+# applies weather through the same inner function directly; that path is neither pinned nor logged.
+# Neither site writes flags.
+set weather XCX_WEATHER_PATCH 0
+site weather main e2994 2a0103f4 2a0103f4 @page:x23 f9009ef3 b90136e1 b94132f7 34000057@7 2a1703f4
+site weather main e2a00 f9400e68 @page:x24 b9014314 f9400e68
+
 # Voice language (runtime/voice_lang.c, XCX_VOICE_LANG, #58). The game keeps its voice choice as bit 1 of an option
 # word in the game data object (+0xa9f84) and hands it to the sound manager's setter (main+0x252c0, 1 Japanese,
 # 2 English) in three places. Making its options, at boot and again on starting a New Game (main+0x3473f0), it takes

@@ -449,21 +449,21 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                  "the shader cache (after a translator update); Automatic takes half the CPU threads, at "
                                  "most 16.",
     [UI_MENU_SHADER_PREPARE] = "Prepare shaders in the background",
-    [UI_MENU_SHADER_PREPARE_DESC] = "When the shaders are not prepared yet, prepares the whole game's shaders while you play, "
+    [UI_MENU_SHADER_PREPARE_DESC] = "When the setup did not prepare them, prepares the whole game's shaders while you play, "
                                   "also those you have not met, so objects stop appearing late. Shows its progress in a corner.",
     [UI_MENU_SHADER_PREPARE_THREADS] = "Background shader threads",
     [UI_MENU_SHADER_PREPARE_THREADS_DESC] = "Threads for that; Automatic takes an eighth of the CPU threads, 1 to 4.",
     [UI_MENU_SHADER_PREPARE_NOW] = "Prepare shaders now",
     [UI_MENU_SHADER_PREPARE_NOW_DESC] = "Starts preparing the whole game's shaders now, in the background while you play, from the "
-                                      "shader list. Nothing to do when they are prepared already.",
+                                      "list the setup wrote. Nothing to do when they are prepared already.",
     [UI_MENU_SHADER_PREPARE_STATE_RUNNING] = "Running, %d%%",
     [UI_MENU_SHADER_PREPARE_STATE_DONE] = "Already prepared",
-    [UI_MENU_SHADER_PREPARE_STATE_NO_SEED] = "No shader list",
+    [UI_MENU_SHADER_PREPARE_STATE_NO_SEED] = "No shader list: run the setup",
     [UI_MENU_SHADER_PREPARE_STATE_UNAVAILABLE] = "Not available now (see xcx.log)",
     [UI_MENU_SHADER_CLEAR_FAILED] = "Could not change the mark beside xcx.exe",
     [UI_MENU_SHADER_CLEAR] = "Clear shader cache",
     [UI_MENU_SHADER_CLEAR_DESC] = "At the next start, deletes the translated shaders, the pipeline cache and the record of "
-                                "what play met. For graphics that look wrong after an update. When there is a shader list and "
+                                "what play met. For graphics that look wrong after an update. When the setup left a shader list and "
                                 "background preparation is on, the shaders are then prepared again.",
     [UI_MENU_SHADER_CLEAR_PENDING] = "At next start (press to cancel)",
     [UI_MENU_SHADER_CLEAR_CONFIRM] = "Clear the shader cache when the game next starts?",
@@ -958,21 +958,21 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PREWARM_XLATE_DESC] = "Потоки, которые при запуске переводят заново встреченные шейдеры, которых нет в кэше "
                                  "(после обновления транслятора); «Автоматически» — половина потоков, не больше 16.",
     [UI_MENU_SHADER_PREPARE] = "Подготовка шейдеров в фоне",
-    [UI_MENU_SHADER_PREPARE_DESC] = "Если шейдеры ещё не подготовлены, готовит шейдеры всей игры, в том числе ещё не "
+    [UI_MENU_SHADER_PREPARE_DESC] = "Если установка не подготовила шейдеры, готовит шейдеры всей игры, в том числе ещё не "
                                   "встреченные, во время игры, чтобы объекты не появлялись с опозданием. Ход подготовки виден в углу.",
     [UI_MENU_SHADER_PREPARE_THREADS] = "Потоки фоновой подготовки",
     [UI_MENU_SHADER_PREPARE_THREADS_DESC] = "Сколько потоков на это; «Автоматически» — восьмая часть потоков процессора, от 1 до 4.",
     [UI_MENU_SHADER_PREPARE_NOW] = "Подготовить шейдеры сейчас",
-    [UI_MENU_SHADER_PREPARE_NOW_DESC] = "Сразу начинает готовить шейдеры всей игры в фоне, во время игры, по списку. Если они "
-                                      "уже готовы, ничего не делает.",
+    [UI_MENU_SHADER_PREPARE_NOW_DESC] = "Сразу начинает готовить шейдеры всей игры в фоне, во время игры, по списку от установки. "
+                                      "Если они уже готовы, ничего не делает.",
     [UI_MENU_SHADER_PREPARE_STATE_RUNNING] = "Идёт, %d%%",
     [UI_MENU_SHADER_PREPARE_STATE_DONE] = "Уже готовы",
-    [UI_MENU_SHADER_PREPARE_STATE_NO_SEED] = "Нет списка шейдеров",
+    [UI_MENU_SHADER_PREPARE_STATE_NO_SEED] = "Нет списка: запустите установку",
     [UI_MENU_SHADER_PREPARE_STATE_UNAVAILABLE] = "Сейчас недоступно (см. xcx.log)",
     [UI_MENU_SHADER_CLEAR_FAILED] = "Не удалось изменить отметку рядом с xcx.exe",
     [UI_MENU_SHADER_CLEAR] = "Очистить кэш шейдеров",
     [UI_MENU_SHADER_CLEAR_DESC] = "При следующем запуске удаляет готовые шейдеры, кэш конвейеров и записи о встреченном. "
-                                "Помогает при ошибках графики после обновления. Если есть список шейдеров, а фоновая "
+                                "Помогает при ошибках графики после обновления. Если установка оставила список, а фоновая "
                                 "подготовка включена, шейдеры затем готовятся заново.",
     [UI_MENU_SHADER_CLEAR_PENDING] = "При запуске (отменить)",
     [UI_MENU_SHADER_CLEAR_CONFIRM] = "Очистить кэш шейдеров при следующем запуске игры?",

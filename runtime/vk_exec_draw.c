@@ -2384,6 +2384,8 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         B.st = s, B.st_valid = 1;
     }
     vk_bokeh_draw(ex);         // the scene projection, while far bokeh is on (vk_bokeh.c)
+    if (TEST_HOOKS_ON())       // the camera for the test hooks (world_probe.c)
+        world_probe_note_draw(ex->ubo[0][0].addr, ex->ubo[0][0].size, __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED));
     vk_dlss_draw(ex, count);   // the scene camera and the jitter (vk_dlss.c)
     vk_mvsurvey_draw(ex);
     vk_mvprev_draw(ex);
