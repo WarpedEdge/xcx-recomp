@@ -10,13 +10,11 @@ void avatar_hair_setcursor(Cpu *c);
 int avatar_hair_hige(Cpu *c);
 int avatar_hair_hint(int *page, int *male, int *source, int *family, int *symbol);
 int avatar_hair_tick(Cpu *c);
-int avatar_hair_hud(char *buf, int n);
 int avatar_hair_modify_ui(char lines[48][72], int *open, int *sel);
 int avatar_hair_modify_open(void);   // the Modify window is open (the Mustache and Beard numbers stay away while it covers their grid)   // the window of the Modify row (runtime/ui/menu.cpp draws it)
 int avatar_hair_listbar(float *pos, float *len);
 int avatar_hair_dialog(void);
 void avatar_hair_snd(Cpu *c);   // the category list's scroll bar while it shows 7 of 8 rows
-const char *avatar_hair_shot_tag(void);   // test: name of a wanted overlay shot, once
 uint64_t avatar_hair_cats(uint64_t ui, uint64_t cursor);   // after the hair tab's category list is built: adds the Modify row, returns the cursor for the list widget
 void avatar_hair_listlay(Cpu *c, uint64_t ui);   // after the list widget's layout call: the 8-row layouts and the 8th pane (runtime/creator_layout.c)
 void avatar_hair_listfree(Cpu *c);              // entry of the list widget's destructor
