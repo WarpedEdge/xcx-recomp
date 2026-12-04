@@ -2287,7 +2287,9 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
 // keyboard) turns the pages of the style grid. Drawn at the bottom left of the game picture while the Style grid is open, with the glyph the
 // glyph system picks for the controller and style in use (a tile of the glyph art pack, or a plain round button for the native style).
 extern "C" int avatar_hair_hint(int *page, int *male, int *source, int *family, int *symbol);
+extern "C" int avatar_hair_hud(char *buf, int n);
 extern "C" int avatar_hair_modify_ui(char lines[48][72], int *open, int *sel);
+extern "C" const char *avatar_hair_shot_tag(void);
 extern "C" int avatar_hair_listbar(float *pos, float *len);
 extern "C" int avatar_hair_dialog(void);
 extern "C" int avatar_beard_labels(int *kind, int *cursor, int *checked, int *first_row);   // facial-hair styles: the numbers on the Mustache and Beard grids
@@ -2430,6 +2432,17 @@ static float glyph_at(ImDrawList *dl, int symbol, float x, float cy, float size)
 static void hint_glyph(ImDrawList *dl, int symbol, float cx, float cy, float size) {   // centred on cx
     float w = glyph_at(nullptr, symbol, 0, cy, size);
     glyph_at(dl, symbol, cx - w / 2, cy, size);
+}
+
+static void hud_draw(const MenuTarget *t, float scale) {   // XCX_HAIR_HUD=1: what the hairstyle fit did to the hairstyle under the cursor
+    char buf[320];
+    if (!avatar_hair_hud(buf, sizeof buf)) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImVec2 sz = ImGui::CalcTextSize(buf);
+    float pad = 6 * scale;
+    ImVec2 p(12 * scale, (float)t->height - 40 * scale - sz.y - pad * 2);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x + pad * 2, p.y + sz.y + pad * 2), IM_COL32(0, 0, 0, 170), 4 * scale);
+    dl->AddText(ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 235, 120, 255), buf);
 }
 
 // The Modify window (runtime/avatar_hair.c): the creator's category list has a Modify row, and while the cursor is on it this window takes the place of the
@@ -2710,6 +2723,7 @@ static void beard_labels_draw(const MenuTarget *t) {
 
 static void corner_draw(const MenuTarget *t, bool f1);
 static void hint_draw(const MenuTarget *t, float scale) {
+    hud_draw(t, scale);
     modify_draw(t);
     listbar_draw(t);
     beard_labels_draw(t);
@@ -3634,12 +3648,24 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (open && !text) corner_draw(t, true);   // the F1 menu does not hide the bottom left panels
     if (!open && !text) {
         hint_draw(t, scale);
-        const char *tag = avatar_beard_shot_tag();   // XCX_BEARD_SHOT: this frame, with the overlay on it, under the step's name when the facial-hair style on show changes
-        if (tag) {
+        const char *tag = avatar_hair_shot_tag();
+        if (!tag) tag = avatar_beard_shot_tag();   // XCX_BEARD_SHOT: the same for a change of the facial-hair style on show
+        if (tag) {   // test hook (XCX_HAIR_MODNAV): this frame, with the overlay on it, under the step's name
             static char tpath[512];
             const char *dir = cfg_get("XCX_MENU_TEST_DIR");
             snprintf(tpath, sizeof tpath, "%s/%s.png", dir ? dir : ".", tag);
             *shot = tpath;
+        } else if (TEST_HOOKS_ON() && test_key("XCX_HAIR_HINT_SHOT") && hint_wanted()) {   // test hook: a few frames with the page hint on them go to XCX_MENU_TEST_DIR
+            static int n;
+            static uint64_t last;
+            static char hpath[512];
+            if (n < std::max(3, atoi(test_key("XCX_HAIR_HINT_SHOT"))) && frame > last + 240) {
+                const char *dir = cfg_get("XCX_MENU_TEST_DIR");
+                snprintf(hpath, sizeof hpath, "%s/hint-shot-%llu.png", dir ? dir : ".", (unsigned long long)frame);
+                *shot = hpath;
+                last = frame;
+                n++;
+            }
         }
     }
     ImGui::Render();
