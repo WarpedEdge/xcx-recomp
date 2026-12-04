@@ -467,7 +467,7 @@ MOUTH = {'fc111002': 0.0034, 'fc121001': 0.0113, 'fc121002': 0.0172, 'fc121003':
 MOUTH_ON = True
 # the same for the beards: the height of the lower lip (the beard hangs from it), measured on the middle line of each head; the mustaches follow the
 # nose and the upper lip (MOUTH). The two differ by up to 4 mm from face to face, and a beard that follows the nose-based value starts on the lower lip.
-MOUTH_B = {'fc181060': 0.0080, 'fc111002': 0.0010, 'fc121001': 0.0080, 'fc121002': 0.0140, 'fc121003': 0.0140, 'fc131001': 0.0100, 'fc131002': 0.0100, 'fc131003': 0.0}
+MOUTH_B = {'fc181060': 0.0080, 'fc181030': 0.0080, 'fc111002': 0.0010, 'fc121001': 0.0080, 'fc121002': 0.0140, 'fc121003': 0.0140, 'fc131001': 0.0100, 'fc131002': 0.0100, 'fc131003': 0.0}
 CHIN_Y = 1.5395        # the height of the chin underside, the same on every head
 LIP_FROM_CHIN = 0.0665 # lower lip above the chin on face 6
 BEARD_STRETCH = True   # beards are stretched from the chin so that their top follows the lower lip (MOUTH_B), instead of moved as a whole
@@ -826,7 +826,11 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
                 struct.pack_into('<3f', v, 0, *wrapped[k])
             else:
                 struct.pack_into('<f', v, 8, struct.unpack_from('<f', v, 8)[0] + shift_of[k])
-            if use_flat:
+            if P.get('spread_fn'):
+                assert vb['attrs'][2] == (5, 8)
+                x, y = struct.unpack_from('<2f', raw_verts[k], 0)
+                struct.pack_into('<2f', v, 16, *P['spread_fn']((x - x0) / max(1e-6, x1 - x0), (y - y0) / max(1e-6, y1 - y0)))
+            elif use_flat:
                 assert vb['attrs'][2] == (5, 8)
                 if brow_spread:
                     x, y = struct.unpack_from('<2f', raw_verts[k], 0)
@@ -988,7 +992,11 @@ TEXTURED = ('fc121001', 'fc131002', 'fc131003')
 # The shared style lists, in the order the creator's grids show them (item n of the Mustache or Beard grid is style n; item 0 is "none").
 # A style is the donor head's own draw of that kind.
 UPPER = ('fc121003', 'fc131001', 'fc131002', 'fc131003')    # the mustaches of faces 3 to 6
-LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003', 'fc181060')   # the beards of faces 1 to 6, then the NPC goatee (the NPC full beard fc181030 is left out: its texture is only the thin edge of a beard whose body is painted into the face texture)
+LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003', 'fc181060', 'fc181030')   # the beards of faces 1 to 6, the NPC goatee, then the NPC full beard
+# The NPC full beard's own texture is only the thin edge of a beard (2 percent opaque, semi-transparent): the body of that beard is painted into the NPC's face
+# texture. Its shape is used with the beard texture of face 1 (24 percent opaque, the widest of the creator's) spread over it (spread_uv).
+FULL_BEARD = 'fc181030'
+FULL_BEARD_TEXTURE = 'fc121001'
 # the heads of the male faces 0 to 6
 HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003')
 BONE = {'U': 'JU_head', 'D': 'FC_jaw'}
@@ -1068,10 +1076,18 @@ def build_head(R, donors, material_choice, extra_z, levels=0):
     if material_choice == 'donor':
         # every added draw wears its donor's own material and texture: the recipient gets one new material per donor material (a copy of its eyebrow
         # material with the donor's textures) and the donor's textures in its streaming tables
-        specs = list(dict.fromkeys((P['D'], P['D'].meshes[P['mesh']][5]) for P in parts))
+        # (the NPC full beard wears the beard texture of another head instead: its own is nearly empty)
+        for P in parts:
+            P['spec'] = (P['D'], P['D'].meshes[P['mesh']][5])
+            if P['D'].name == FULL_BEARD:
+                T = donors[FULL_BEARD_TEXTURE]
+                tm = host_material(T, 'hige')
+                P['spec'] = (T, tm)
+                P['spread_fn'] = spread_uv(T, tm)
+        specs = list(dict.fromkeys(P['spec'] for P in parts))
         w_in, new_of, add_tex = add_donor_materials(R, specs, material)
         for P in parts:
-            P['material'] = new_of[(P['D'].name, P['D'].meshes[P['mesh']][5])]
+            P['material'] = new_of[(P['spec'][0].name, P['spec'][1])]
         wimdo, wismt = transplant(R, parts, aliases, material, extra_z, levels, keep_uv=True, w_in=w_in, add_tex=add_tex)
         return wimdo, wismt, '%d added draws, %d aliases, %d added materials, %d added textures' % (len(parts), len(aliases), len(specs), len(add_tex))
     wimdo, wismt = transplant(R, parts, aliases, material, extra_z, levels, spread='hige' in R.material_names[material].lower() and material_choice == 'hige')
