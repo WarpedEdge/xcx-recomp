@@ -570,6 +570,39 @@ def chin_front(head):
     return head._chin_front
 
 
+def uv_transfer(src, mesh, dy=0.0):
+    """A function (x, y, z) -> texture coordinate: the coordinate of the nearest point of the draw `mesh` of head `src` (its triangles' coordinates blended by
+    where the nearest point lies), for a point shifted by dy in height. The points of another head's shape get the texture layout of a shape that sits where they do."""
+    vb, ib = src.vbs[src.meshes[mesh][2]], src.ibs[src.meshes[mesh][3]]
+    assert vb['attrs'][2] == (5, 8)
+    idx = struct.unpack_from('<%dH' % ib['count'], src.vd, ib['off'])
+    pos = {k: struct.unpack_from('<3f', src.vd, vb['off'] + k * vb['stride']) for k in set(idx)}
+    uv = {k: struct.unpack_from('<2f', src.vd, vb['off'] + k * vb['stride'] + 16) for k in set(idx)}
+    tris = [tuple(idx[i:i + 3]) for i in range(0, len(idx) - 2, 3)]
+
+    def at(p):
+        p = (p[0], p[1] + dy, p[2])
+        best = None
+        for t in tris:
+            a, b, c = (pos[k] for k in t)
+            q = SkinWrap._closest(p, a, b, c)
+            d = math.dist(p, q)
+            if best is None or d < best[0]:
+                best = (d, t, q)
+        _, t, q = best
+        a, b, c = (pos[k] for k in t)
+        v0, v1, v2 = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)], [q[i] - a[i] for i in range(3)]
+        d00, d01, d11 = sum(x * x for x in v0), sum(x * y for x, y in zip(v0, v1)), sum(x * x for x in v1)
+        d20, d21 = sum(x * y for x, y in zip(v2, v0)), sum(x * y for x, y in zip(v2, v1))
+        den = d00 * d11 - d01 * d01
+        if abs(den) < 1e-18:
+            return uv[t[0]]
+        wv, ww = (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den
+        wu = 1.0 - wv - ww
+        return tuple(wu * uv[t[0]][i] + wv * uv[t[1]][i] + ww * uv[t[2]][i] for i in range(2))
+    return at
+
+
 def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, spread=False, keep_uv=False, w_in=None, add_tex=()):
     """Returns (wimdo, wismt) of `recipient` with facial-hair meshes added.
 
@@ -846,7 +879,7 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
                 struct.pack_into('<f', v, 8, struct.unpack_from('<f', v, 8)[0] + shift_of[k])
             if P.get('uv_const'):
                 assert vb['attrs'][2] == (5, 8)
-                struct.pack_into('<2f', v, 16, *P['uv_const'])
+                struct.pack_into('<2f', v, 16, *P['uv_const'](struct.unpack_from('<3f', raw_verts[k], 0)))
             elif P.get('spread_fn'):
                 assert vb['attrs'][2] == (5, 8)
                 x, y = struct.unpack_from('<2f', raw_verts[k], 0)
@@ -1015,10 +1048,11 @@ TEXTURED = ('fc121001', 'fc131002', 'fc131003')
 UPPER = ('fc121003', 'fc131001', 'fc131002', 'fc131003')    # the mustaches of faces 3 to 6
 LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003', 'fc181060', 'fc181030')   # the beards of faces 1 to 6, the NPC goatee, then the NPC full beard
 # The NPC full beard's own texture is only the thin edge of a beard (2 percent opaque, semi-transparent): the body of that beard is painted into the NPC's face
-# texture. Its shape is used with one solid texel of the beard texture of face 1 (24 percent opaque, the widest of the creator's): spreading the rows of that
-# texture over the shape (spread_uv) came out as folded strips.
+# texture. Its shape is used with the beard material of face 5 (20 percent opaque; its beard is about the same size, 142 x 91 mm against 139 x 80 mm), and every
+# vertex takes the texture coordinate of the nearest point of face 5's beard mesh (uv_transfer), so the strands run along the jaw and the edge fades out as it does
+# there. (One solid texel looked like a flat plate, and spreading the rows of the texture over the shape (spread_uv) came out as folded strips.)
 FULL_BEARD = 'fc181030'
-FULL_BEARD_TEXTURE = 'fc121001'
+FULL_BEARD_TEXTURE = 'fc131002'
 # the heads of the male faces 0 to 6
 HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003')
 BONE = {'U': 'JU_head', 'D': 'FC_jaw'}
@@ -1103,9 +1137,10 @@ def build_head(R, donors, material_choice, extra_z, levels=0):
             P['spec'] = (P['D'], P['D'].meshes[P['mesh']][5])
             if P['D'].name == FULL_BEARD:
                 T = donors[FULL_BEARD_TEXTURE]
-                tm = host_material(T, 'hige')
-                P['spec'] = (T, tm)
-                P['uv_const'] = flat_uv(T, tm)   # one solid texel of the beard texture: spreading its rows over this shape folded the picture into strips
+                src = next(i for i, c, _ in T.facial_hair() if c[4] == 'D')
+                P['spec'] = (T, T.meshes[src][5])
+                # the same height anchor on both heads (the tip of the chin), so the points of this shape land where the texture's own beard sits
+                P['uv_const'] = uv_transfer(T, src, chin_front(T) - chin_front(P['D']))
         specs = list(dict.fromkeys(P['spec'] for P in parts))
         w_in, new_of, add_tex = add_donor_materials(R, specs, material)
         for P in parts:
