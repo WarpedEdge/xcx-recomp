@@ -26,18 +26,10 @@
 static struct { uint32_t faces, row; int logged; } extra[MAX_EXTRA];   // faces: bit mask, bit n = base face n
 static int n_extra, parsed;
 static int page, custom;
-// Size and place of a hair of the other gender (from the part's and the wearer's head joint heights), about the wearer's head joint: the
-// other gender's hair caps are smaller than this skull. Tuned with XCX_HAIR_TUNE in the review run; XCX_HAIR_SCALE/_LIFT/_FORWARD set them.
-static double tune_s = 1.0, tune_dy = 0.0, tune_dz = 0.0;   // set by XCX_HAIR_SCALE/_LIFT/_FORWARD or the review's tune sets
-static int tune_ovr;   // 1: tune_* replace the defaults below
-static double tune_c[3];   // scale, lift, forward of the head joint's own bone (the scalp cap of a hair) when tune_cset: it may need more than the strands
-static int tune_cset;
-static double tune_sd[3];   // scale, lift, forward of the side locks' bones (DJ_hairS...: the part of a hair that frames the ears) when tune_sdset
-static int tune_sdset;
-static const double tune_sm[3] = {1.0, 0.005, -0.043};
-static const double tune_cm[3] = {1.06, 0.0, -0.028};   // scale, lift, forward of the scalp cap's bone of a female hair on a male head   // scale, lift, forward of the side locks' bones of a female hair on a male head
-static int force_cross;   // XCX_HAIR_FORCE=1: treat every hair as cut for the other gender (tuning tests)
-static double tune_m[3] = {1.0, 0.0, 0.0}, tune_f[3] = {1.0, 0.0, 0.0}, tune_x[3] = {1.1, 0.01, 0.0};   // scale, lift, forward of a female hair on a male head and of a male hair on a female head
+// Size and place of a hair cut for the other gender (scale, lift, forward: about the wearer's head joint): the other gender's hair caps are smaller than this skull.
+static const double tune_sm[3] = {1.0, 0.005, -0.043};   // the side locks' bones of a female hair on a male head
+static const double tune_cm[3] = {1.06, 0.0, -0.028};   // the scalp cap's bone of a female hair on a male head
+static const double tune_m[3] = {1.0, 0.0, 0.0}, tune_f[3] = {1.0, 0.0, 0.0}, tune_x[3] = {1.1, 0.01, 0.0};   // a female hair on a male head and a male hair on a female head; tune_x: the faces 12 and 13's hairs on the other female faces
 static volatile uint32_t sw_gen = 1;   // another hairstyle came under the cursor: the binds decided for that hairstyle's key are decided again (the ones of the hairstyle that was left keep what they had)
 static volatile uint32_t ib_gen = 1;   // page: 0 the face's gender, 1 the other gender, 2 the story characters; custom: XCX_HAIR_EXTRA is set
 static uint32_t cur_face = 0xffffffffu;
@@ -58,9 +50,9 @@ static double mod_b[MG_N][MP_N];   // what the fit of the hairstyle under the cu
 static uint32_t mod_cur_key = 0xffffffffu, mod_last_key = 0xffffffffu;
 static volatile uint32_t seen_acc;   // the parts the bones decided since the last change belong to (published to mod_seen a few frames later)
 static volatile unsigned seen_cnt[6], seen_root;
-static volatile int mod_open, mod_grp, mod_row, mod_any, mod_force;
+static volatile int mod_open, mod_grp, mod_row, mod_any;
 static volatile int mod_cross = 1;   // the hairstyle under the cursor was decided to be cut for the other gender: the fit's own tuning applies to it (otherwise only the player's changes do)
-static volatile uint32_t mod_seen;   // the parts (bit per MG_) the bones of the hairstyle under the cursor belong to; 0 when not known yet   // mod_force: XCX_HAIR_MODOPEN, the panel drawn open for a test shot
+static volatile uint32_t mod_seen;   // the parts (bit per MG_) the bones of the hairstyle under the cursor belong to; 0 when not known yet
 static const char *const mg_name[MG_N] = {"All", "Main", "Front", "Sides", "Tails", "Other strands"};
 static const char *const mp_name[MP_N] = {"Scale", "Left / right", "Up / down", "Back / forward", "Tilt"};
 static int cap_fix_wanted(void);
@@ -81,8 +73,6 @@ static int modify_has_row(void);
 static int icon_beard_built;   // what Modify edited (avatar_beard_fit_target) when the category list was built last: the picture of the Modify row follows it
 // The total of the start values and the player's changes: scale as a factor of factors, the rest summed.
 static double mvc(int g, int k) { return k == MP_SCALE ? (1.0 + mod_b[g][k]) * (1.0 + mod_v[g][k]) - 1.0 : mod_b[g][k] + mod_v[g][k]; }
-// The record of the hand-made fits: one line per hairstyle each time its window closes or the cursor leaves it, appended to <profile>/hair-modify-record.txt.
-// A later line of a hairstyle replaces an earlier one. The values are totals (start values and changes), scale as a factor, shifts in cm, tilt in degrees.
 static uint32_t grid_order[192], grid_n;   // (defined again below) the rows of the grid in the order it shows them
 static int own_hair_row(uint32_t face, uint32_t row);   // one of the eight hairstyles made for this face (defined with the face table)
 static void mod_load_baked(uint32_t key) {   // the start values of a hairstyle (avatar_hair_fits.inc); zero for one that has none
@@ -128,14 +118,6 @@ static void mod_eff(int g, double o[5]) {
     o[MP_Y] += dy; o[MP_Z] += dz;
 }
 
-static void mod_log(const char *what, uint32_t row) {
-    char line[700]; int n = snprintf(line, sizeof line, "avatar hair modify: %s: page %d row %u, %s wearer face %u:", what, page, row, cur_face < 7 ? "male" : "female", cur_face);
-    for (int g = 0; g < MG_N && n < (int)sizeof line - 90; g++) {
-        double e[5]; mod_eff(g, e);
-        n += snprintf(line + n, sizeof line - (size_t)n, " | %s scale %.3f x %.1f y %.1f z %.1f cm tilt %.1f deg", mg_name[g], e[0], e[1] * 100, e[2] * 100, e[3] * 100, e[4]);
-    }
-    rt_log("%s", line);
-}
 static void set_overlay(uint32_t face);
 
 #define MALE_FACES 0x007fu
@@ -195,24 +177,6 @@ static void parse(void) {
     parsed = 1;
     const char *s = cfg_get("XCX_HAIR_EXTRA");
     custom = s != NULL;
-    if (test_key("XCX_HAIR_SCALE")) { tune_s = atof(test_key("XCX_HAIR_SCALE")); tune_ovr = 1; }
-    if (test_key("XCX_HAIR_LIFT")) { tune_dy = atof(test_key("XCX_HAIR_LIFT")); tune_ovr = 1; }
-    if (test_key("XCX_HAIR_FORWARD")) { tune_dz = atof(test_key("XCX_HAIR_FORWARD")); tune_ovr = 1; }
-    if (test_key("XCX_HAIR_FORCE")) force_cross = 1;
-    if (test_key("XCX_HAIR_MODTEST")) {   // XCX_HAIR_MODTEST="group,value,value,value,value,value;...": Modify values at the start (scale change, x, y, z in metres, tilt in degrees); XCX_HAIR_MODOPEN=1 opens the panel
-        const char *q = test_key("XCX_HAIR_MODTEST");
-        while (q && *q) {
-            char *e; int g = (int)strtol(q, &e, 10);
-            double v[5] = {0, 0, 0, 0, 0};
-            for (int k = 0; k < 5 && *e == ','; k++) v[k] = strtod(e + 1, &e);
-            if (g >= 0 && g < MG_N) for (int k = 0; k < MP_N; k++) mod_v[g][k] = v[k];
-            q = *e == ';' ? e + 1 : NULL;
-        }
-        modify_any_update();
-    }
-    if (test_key("XCX_HAIR_MODOPEN")) mod_force = 1;
-    if (test_key("XCX_HAIR_SIDE")) { if (sscanf(test_key("XCX_HAIR_SIDE"), "%lf,%lf,%lf", &tune_sd[0], &tune_sd[1], &tune_sd[2]) == 3) tune_sdset = 1, tune_ovr = 1; }
-    if (test_key("XCX_HAIR_CAP")) { if (sscanf(test_key("XCX_HAIR_CAP"), "%lf,%lf,%lf", &tune_c[0], &tune_c[1], &tune_c[2]) == 3) tune_cset = 1, tune_ovr = 1; }
     const char *pg = cfg_get("XCX_HAIR_PAGE");
     page = pg && *pg >= '0' && *pg <= '2' ? *pg - '0' : 0;
     if (!s) {
@@ -555,15 +519,9 @@ static uint8_t *saved[2][2];
 static size_t saved_len[2][2];
 static int saved_written[2];
 
-static int sheet_path(int sheet, char *out, size_t cap) {
-    char exe[PLAT_PATH_MAX * 2];
-    int n = plat_exe_path(exe, sizeof exe);
-    if (!n || (size_t)n >= sizeof exe) return 0;
-    char *cut = plat_last_sep(exe);
-    if (!cut) return 0;
-    *cut = 0;
-    snprintf(out, cap, "%s/avatar-hair-sheet-%d", exe, sheet);
-    return 1;
+static int sheet_path(int sheet, char *out, size_t cap) {   // <profile>/avatar-hair-sheet-<0 male, 1 female>
+    const char *dir = rt_config()->profile;
+    return dir && snprintf(out, cap, "%s/avatar-hair-sheet-%d", dir, sheet) < (int)cap;
 }
 
 static void sheet_save(int sheet) {   // under ov_lock
@@ -805,16 +763,6 @@ static int ui_live(void) { return ui_live_within(20) || (ui_live_within(7200) &&
 static int hair_tab_active(void) { return ui_live() && LD16(cur_ui + 0x5fc) == 5; }
 static int grid_focus(void) { return ui_live() && LD32(cur_ui + 0x758) == 1; }
 
-// Entry of main+0x40bc48, the game's "play sound" (sound manager in x0, sound id in w1): while the hair tab is open, each sound it plays is logged with its return
-// address, so the ids of the creator's own sounds (a category's A and B, a slider step) can be read off the log and the Modify window can use the same ones. Our own plays
-// come from main+0x7788dc (the return address is that).
-void avatar_hair_snd(Cpu *c) {
-    static int n;
-    if (!ui_live() || n >= 1500 || c->x[30] == 0x700040bc48ull) return;   // every tab of the creator (the body tab's slider too); not our own plays
-    n++;
-    rt_log("avatar hair: sound %u played from %#llx (tab %u, category %u, grid focus %u)", (unsigned)c->x[1], (unsigned long long)c->x[30], (unsigned)LD16(cur_ui + 0x5fc), LD32(cur_ui + 0x708), (unsigned)grid_focus());
-}
-
 // The game's "Discard current edits" question is up: the UI object's state word (+0x68) reads 41 while it is on screen (0 otherwise; found by pressing B over and over on the
 // Modify row and logging the word, which the earlier guess from the B presses alone lost track of when the presses came faster than the question opened and closed).
 static int dialog_up(void) { return hair_tab_active() && LD32(cur_ui + 0x68) == 41; }
@@ -837,17 +785,6 @@ static const uint32_t refresh_state = 0xb;   // the UI state the entry routine i
 int avatar_hair_tick(Cpu *c) {
     if (!cur_ui || c->x[0] != cur_ui) return 0;
     ui_stamp();
-    static uint32_t last_state = ~0u, last_cat = ~0u, last_focus = ~0u;
-    static unsigned ticks;
-    ticks++;
-    if (ticks <= 2 || ticks % 3600 == 0) rt_log("avatar hair: ui update %u (state %u, tab %u)", ticks, LD32(cur_ui + 0x68), (unsigned)LD16(cur_ui + 0x5fc));
-    if (hair_tab_active()) {   // what the UI does while the tab is open, for the log
-        uint32_t st = LD32(cur_ui + 0x68), cat = LD32(cur_ui + 0x708), fo = LD32(cur_ui + 0x758);
-        if (st != last_state || cat != last_cat || fo != last_focus) {
-            last_state = st; last_cat = cat; last_focus = fo;
-            rt_log("avatar hair: ui state %u, category %u, grid focus %u", st, cat, fo);
-        }
-    }
     tick_count++;
     {   // the parts of the hairstyle: after a change the bones are decided again; a few frames later the parts they belong to are the ones the window offers
         static uint32_t lg; static unsigned lt;
@@ -855,7 +792,6 @@ int avatar_hair_tick(Cpu *c) {
         else if (lt && tick_count >= lt + 10) {
             lt = 0;
             if (seen_acc) mod_seen |= seen_acc;   // only ever adds: a decision round that reached some bones only must not take a part (Front, other strands) out of the window and put it back on the next change
-            if (mod_any) rt_log("avatar hair modify: bones in use: cap %u front %u sides %u tails %u other %u, root %u; parts offered %#x", seen_cnt[MG_CAP], seen_cnt[MG_FRONT], seen_cnt[MG_SIDE], seen_cnt[MG_TAIL], seen_cnt[MG_REST], seen_root, (unsigned)mod_seen);
         }
     }
     {   // back at the base or gender selection (the UI's tab word is 1 or 2 there; the tabs are 3 and above): the hair fit and the player's Modify values belong to the face that was
@@ -882,14 +818,6 @@ int avatar_hair_tick(Cpu *c) {
         was_hair = now;
     }
     if (snd_check && tick_count >= snd_check) { snd_check = 0; if (mod_open && !grid_focus()) snd_req = 1; }   // A opened the window but the game did not take it: the confirm sound is ours
-    if (hair_tab_active()) {   // once: the sound ids the UI keeps for its widgets (the log names the sounds the game plays itself, see avatar_hair_snd)
-        static int slots_logged;
-        if (!slots_logged) {
-            slots_logged = 1;
-            rt_log("avatar hair: UI sound ids +0x610 %u +0x614 %u +0x618 %u +0x61c %u +0x620 %u +0x624 %u +0x628 %u +0x62c %u +0x630 %u",
-                   LD32(cur_ui + 0x610), LD32(cur_ui + 0x614), LD32(cur_ui + 0x618), LD32(cur_ui + 0x61c), LD32(cur_ui + 0x620), LD32(cur_ui + 0x624), LD32(cur_ui + 0x628), LD32(cur_ui + 0x62c), LD32(cur_ui + 0x630));
-        }
-    }
     if (snd_req) {
         int snd = snd_req;
         snd_req = 0;
@@ -1017,11 +945,8 @@ static int modify_on(void) {   // called per frame from the overlay and the driv
 }
 
 // The kind of the row whose picture the Modify row shows: Style (6) unless another row was confirmed last (the Mustache and Beard rows, once their styles can be fitted);
-// XCX_HAIR_MODICON=0 keeps the colour swatch the row had at first. Read once per build of the tab (no per-frame or per-draw work).
 static uint32_t icon_kind;
 static uint32_t modify_icon_kind(void) {
-    const char *e = test_key("XCX_HAIR_MODICON");
-    if (e && *e == '0') return 12;
     int bk = avatar_beard_fit_target();   // the last style picked is a Mustache or a Beard: the Modify row shows that row's picture, as it edits that style
     if (bk) return (uint32_t)bk;
     return icon_kind ? icon_kind : 6;
@@ -1288,7 +1213,6 @@ static void modify_close(void) {
     snd_req = 2;                    // B is ours while the window is open: the game's back sound
     input_block_view(0);
     input_block(0);
-    mod_log("closed", modify_row());
     if (!modify_via_minus && grid_focus()) focus_req = 1;   // the game took A into its (empty) grid: the UI update hands the focus back to the category list (an injected B did not reach the game)
     modify_via_minus = 0;
 }
@@ -1311,7 +1235,6 @@ static void modify_input(uint64_t rb, uint64_t md) {
             snd_check = tick_count + 4;   // the game plays its own sound when it takes the A press; if it has not by then, ours does
             input_block(1); input_block_view(1);
             mod_select(mod_idx);
-            mod_log("opened", modify_row());
         }
         return;
     }
@@ -1346,7 +1269,7 @@ static void modify_input(uint64_t rb, uint64_t md) {
     }
     hold = dir ? hold + 1 : 0;
     if (changed && bmod_now()) avatar_beard_fit_changed();
-    else if (changed) { modify_any_update(); ib_gen++; mod_log("changed", modify_row()); }
+    else if (changed) { modify_any_update(); ib_gen++; }
 }
 
 static void driver_fn(void *arg) {
@@ -1540,71 +1463,17 @@ static void keep_sex_rig(int k, RigW *rw) {
     rt_log("avatar fit: %s wearer skeleton kept (%d bones, head joint %.3f m, copy %d)", k ? "female" : "male", c->n, c->head_y, sex_next[k]);
 }
 
-void avatar_hair_pose(Cpu *c, uint64_t sp, uint64_t slot, uint64_t wrap, uint64_t arg) {
-    static int mode = -1;   // 0 off, 1 apply, 2 log
-    static int logged;
-    if (mode < 0) {
-        const char *v = cfg_get("XCX_HAIR_FIT");
-        mode = !v ? 1 : !strcmp(v, "0") ? 0 : !strcmp(v, "log") ? 2 : !strcmp(v, "lift") ? 3 : 1;   // on unless XCX_HAIR_FIT=0
-    }
+// Entry of the skinning's per-bone step: keeps the skeleton file of the creator's male and female wearers (avatar_hair_ibind compares a hair's bind with it).
+void avatar_hair_pose(Cpu *c, uint64_t wrap) {
+    static int mode = -1;
+    if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || strcmp(v, "0"); }   // on unless XCX_HAIR_FIT=0
     if (!mode) return;
     uint64_t self = LD64(wrap), chr = c->x[19];
     uint64_t data = self ? LD64(self + 0x40) : 0;
-    if (mode == 2) {
-        static int calls;
-        calls++;
-        if (calls <= 3)
-            rt_log("avatar fit: call %d wrap %llx [wrap] %llx [wrap+8] %llx data %llx magic %08x x19 %llx x20 %llu slot %llx [slot+8] %llx", calls,
-                   (unsigned long long)wrap, (unsigned long long)self, (unsigned long long)LD64(wrap + 8), (unsigned long long)data, data ? LD32(data) : 0,
-                   (unsigned long long)chr, (unsigned long long)c->x[20], (unsigned long long)slot, (unsigned long long)LD64(slot + 8));
-    }
-    if (!data || LD32(data) != 0x4d584d44) { if (mode == 2 && logged++ < 40) rt_log("avatar fit: no model at %llx (x0 %llx)", (unsigned long long)self, (unsigned long long)wrap); return; }
-    uint32_t i = (uint32_t)c->x[20];
-    uint64_t tbl = LD64(self + 0x130), map = LD64(self + 0x70), idx = LD64(slot + 8);
-    static int why[8];
-    if (!tbl || !map || !idx) { if (mode == 2 && why[0]++ < 20) rt_log("avatar fit: early exit, model %llx data %llx bone %u tbl %llx map %llx idx %llx", (unsigned long long)self, (unsigned long long)data, i, (unsigned long long)tbl, (unsigned long long)map, (unsigned long long)idx); return; }
-    uint64_t elem = tbl + (uint64_t)LD16(map + 2 * (uint64_t)i) * 0xb8;
-    int w = (int16_t)LD16(idx + 2 * (uint64_t)i);
-    if (mode == 3) {   // test: lift every bone of every part of the male wearer (rig of 149 bones) by 30 cm
-        uint64_t rg = LD64(LD64(chr + 0x28) + 8);
-        static int lifted;
-        if (rg && LD16(rg) == 0x4342 && LD32(rg + 0x58) == 149) {
-            M4 p = m4_from_mem(sp + 0x80);
-            p.m[1][3] += 0.3;
-            for (int j = 0; j < 4; j++) for (int k = 0; k < 4; k++) sf(sp + 0x80 + 16 * (uint64_t)j + 4 * (uint64_t)k, (float)p.m[k][j]);
-            if (lifted++ < 3 || (lifted & 0xfff) == 0) rt_log("avatar fit: lifted bone %u of model %llx (chr %llx), %d so far", i, (unsigned long long)self, (unsigned long long)chr, lifted);
-        }
-        return;
-    }
+    if (!data || LD32(data) != 0x4d584d44) return;
     uint64_t cand[3] = {LD64(chr + 0x300), LD64(chr + 0x2f8), LD64(LD64(chr + 0x28) + 8)}, rig = 0;
-    int which = -1;
-    for (int k = 0; k < 3; k++) if (cand[k] && LD16(cand[k]) == 0x4342) { rig = cand[k]; which = k; break; }
-    M4 ib = m4_from_mem(elem + 0x38);
-    if (!rig) {
-        if (mode == 2 && logged++ < 8)
-            rt_log("avatar fit: no skeleton file for %llx (candidates %llx %llx %llx, first words %08x %08x %08x)", (unsigned long long)chr,
-                   (unsigned long long)cand[0], (unsigned long long)cand[1], (unsigned long long)cand[2],
-                   cand[0] ? LD32(cand[0]) : 0, cand[1] ? LD32(cand[1]) : 0, cand[2] ? LD32(cand[2]) : 0);
-        return;
-    }
-    if (mode == 2) {
-        static uint64_t dumped[8]; static int nd;
-        int have = 0;
-        for (int k = 0; k < nd; k++) if (dumped[k] == rig) have = 1;
-        if (!have && nd < 8 && LD32(rig + 0x58) == 153) {
-            dumped[nd++] = rig;
-            char b[400];
-            for (int blk = 0; blk < 3; blk++) {
-                uint64_t base = blk == 0 ? rig : blk == 1 ? rig + 0x100 : rig + 0x120 + 48 * 32;   // header, before the locals, JU_head's entry
-                int o = 0;
-                for (int k = 0; k < 24; k++) o += snprintf(b + o, sizeof b - (size_t)o, "%08x ", LD32(base + 4 * (uint64_t)k));
-                rt_log("avatar fit: rig %llx +%x: %s", (unsigned long long)rig, (unsigned)(base - rig), b);
-            }
-            uint64_t base = rig + 0x120 + 48 * 32; char b2[300]; int o2 = 0;
-            for (int k = 0; k < 12; k++) o2 += snprintf(b2 + o2, sizeof b2 - (size_t)o2, "%.4f ", gf(base + 4 * (uint64_t)k));
-            rt_log("avatar fit: JU_head local as floats: %s", b2);
-        }
-    }
+    for (int k = 0; k < 3; k++) if (cand[k] && LD16(cand[k]) == 0x4342) { rig = cand[k]; break; }
+    if (!rig) return;
     RigW *rw = rig_world(rig);
     // the creator's male skeleton has its head joint at 1.608 m and the female at 1.643 m; other skeletons of 150 bones (a creature's, a
     // story character's) must not take their place
@@ -1613,44 +1482,6 @@ void avatar_hair_pose(Cpu *c, uint64_t sp, uint64_t slot, uint64_t wrap, uint64_
         rw->fresh = 0;
         if (rw->head_y > 1.595 && rw->head_y < 1.62) keep_sex_rig(0, rw);
         else if (rw->head_y > 1.635 && rw->head_y < 1.655) keep_sex_rig(1, rw);
-    }
-    if (mode == 1) return;   // XCX_HAIR_FIT=1 only keeps the wearers' skeletons for avatar_hair_ibind; the rest is the log mode's
-    if (!rw || w < 0 || w >= rw->n) { if (mode == 2 && why[2]++ < 20) rt_log("avatar fit: bone %d out of the skeleton (%d bones)", w, rw ? rw->n : -1); return; }
-    M4 iw = m4_inv(rw->w[w]), hb = m4_inv(ib);
-    M4 f = m4_mul(iw, hb);
-    double dev = 0;
-    for (int a = 0; a < 3; a++) for (int b = 0; b < 4; b++) { double d = f.m[a][b] - (a == b); if (d < 0) d = -d; if (d > dev) dev = d; }
-    if (mode == 2 && rw->n == 149) {
-        static uint64_t dk[200]; static int dn, per[200];
-        char pn[40] = "?";
-        uint32_t po = LD32(elem);
-        for (int k = 0; k < 39 && po < 0x4000; k++) { uint8_t ch = (uint8_t)LD8(tbl + po + (uint64_t)k); pn[k] = (char)ch; pn[k + 1] = 0; if (!ch) break; }
-        int e = -1;
-        for (int k = 0; k < dn; k++) if (dk[k] == data) e = k;
-        if (e < 0 && dn < 200) { dk[dn] = data; e = dn++; }
-        if (e >= 0 && per[e] < 6 && !strncmp(pn, "DJ_hair", 7)) {
-            per[e]++;
-            rt_log("avatar fit 149: self %llx data %llx (key %d) bone %u %s part y %.4f wearer y %.4f dev %.4f", (unsigned long long)self, (unsigned long long)data, e, i, pn, hb.m[1][3], rw->w[w].m[1][3], dev);
-        }
-    }
-    if (mode == 2) {
-        static uint64_t seen[2048]; static int nseen; static int total;
-        int slot_i = -1;
-        uint64_t key = self ^ (data << 1);
-        for (int k = 0; k < nseen; k++) if (seen[k] == key) slot_i = k;
-        if (slot_i < 0 && nseen < 2048) { seen[nseen] = key; slot_i = nseen++; }
-        static int lines[2048];
-        if (slot_i >= 0 && total < 1500 && lines[slot_i] < 60 && (lines[slot_i] < 2 || dev > 0.003)) {
-            lines[slot_i]++; total++;
-            char pn[40] = "?", wn[40] = "?";
-            uint32_t po = LD32(elem), nb = LD32(rig + 0x58), pof = LD32(rig + 0x60) + 16 * LD32(rig + 0x58);
-            for (int k = 0; k < 39 && po < 0x4000; k++) { uint8_t ch = (uint8_t)LD8(tbl + po + (uint64_t)k); pn[k] = (char)ch; pn[k + 1] = 0; if (!ch) break; }
-            uint32_t wo = LD32(rig + pof - 16 * (uint64_t)nb + 16 * (uint64_t)w);
-            for (int k = 0; k < 39 && wo < 0x40000; k++) { uint8_t ch = (uint8_t)LD8(rig + wo + (uint64_t)k); wn[k] = (char)ch; wn[k + 1] = 0; if (!ch) break; }
-            rt_log("avatar fit: arg-sp %lld chr %llx model %llx(#%d) bone %u '%s' -> wearer %d '%s' (%d bones) part y %.4f wearer y %.4f dev %.4f", (long long)arg - (long long)sp, (unsigned long long)chr,
-                   (unsigned long long)self, slot_i, i, pn, w, wn, rw->n, hb.m[1][3], rw->w[w].m[1][3], dev);
-        }
-        return;
     }
 }
 
@@ -1710,7 +1541,7 @@ static int is_hair_model(uint64_t tbl) {   // not remembered: the game reuses a 
 
 // Whether a hair is cut for the other gender than its wearer's: one of its bones that the wearer's skeleton has sits at another height
 // there (the hair bones 5 cm, the head joint 3.5 cm; hairs of one gender on another head of it differ by about 1 cm).
-static int other_gender_hair(uint64_t tbl, RigW *wr, int dbg) {
+static int other_gender_hair(uint64_t tbl, RigW *wr) {
     int cross = 0, nm = 0, nfar = 0, head_far = 0;
     for (int k = 0; k < 80; k++) {
         uint64_t el = tbl + 0xb8ull * (uint64_t)k;
@@ -1724,7 +1555,6 @@ static int other_gender_hair(uint64_t tbl, RigW *wr, int dbg) {
             if (wr->h[i] != h) continue;
             double d = m4_inv(m4_from_mem(el + 0x38)).m[1][3] - wr->w[i].m[1][3];
             nm++;
-            if (dbg) { static int n; if (n++ < 6000) rt_log("avatar fit: hair model %llx bone %s: height in the part %.4f, in the wearer's rig %.4f", (unsigned long long)tbl, name, m4_inv(m4_from_mem(el + 0x38)).m[1][3], wr->w[i].m[1][3]); }
             if ((d > 0.025 && d < 0.2) || (d < -0.025 && d > -0.2)) { nfar++; if (!strcmp(name, "JU_head")) head_far = 1; }
             break;
         }
@@ -1732,7 +1562,6 @@ static int other_gender_hair(uint64_t tbl, RigW *wr, int dbg) {
     // The hair bones of a hair cut for the other gender all sit about 5 cm off the wearer's (and the head joint 3.5 cm), so it is the head joint or most of the bones that
     // tell. One far bone is not enough: a long ponytail's own tail bones can sit further from the shared skeleton's than that, in a hair made for this very head.
     cross = head_far || (nm > 0 && nfar * 2 > nm);
-    if (dbg) { static int n; if (n++ < 3000) rt_log("avatar fit: hair model %llx: %d hair bones match, %d far, other gender %d", (unsigned long long)tbl, nm, nfar, cross); }
     return cross;
 }
 
@@ -1752,7 +1581,7 @@ static int cap_fix_wanted(void) {
 // on the Modify row. *open 1 when the player is inside it; *sel the selected line (-1 when none).
 int avatar_hair_modify_ui(char lines[48][72], int *open, int *sel) {
     if (!driver_on || !modify_on() || !cur_ui || !hair_tab_active() || cur_face > 13) return 0;
-    int op = mod_open || mod_force;
+    int op = mod_open;
     if (!op && !modify_cursor()) return 0;
     *open = op; *sel = -1;
     int vis[MG_N], nv = mod_parts(vis), n = 0, bm = bmod_now();
@@ -1796,8 +1625,7 @@ int avatar_hair_listbar(float *pos, float *len) {
 
 void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
     static int mode = -1;
-    static int dbg;
-    if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || (strcmp(v, "0") && strcmp(v, "log") && strcmp(v, "lift")); dbg = v && !strcmp(v, "debug"); }   // on unless XCX_HAIR_FIT=0
+    if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || strcmp(v, "0"); }   // on unless XCX_HAIR_FIT=0
     if (!mode || cur_face > 13 || !cur_grid) return;
     RigW *wr = sex_rw[cur_face >= 7];
     if (!wr) return;
@@ -1812,56 +1640,6 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
         memcpy(e->orig, now, sizeof now);
         uint64_t tbl = LD64(self + 0x130);
         int hairm = tbl && is_hair_model(tbl);
-        if (!hairm && tbl) {   // a small model that is not a hair (an attachment: the Special rows of the hair tab?): its bones, once, to see whether the fit should take it
-            static uint64_t seen_s[32]; static int ns;
-            int have = 0, cnt = 0;
-            for (int q = 0; q < ns; q++) have |= seen_s[q] == tbl;
-            for (int k = 0; k < 80; k++) { uint32_t off = LD32(tbl + 0xb8ull * (uint64_t)k); if (!off || off > 0x8000) break; cnt++; }
-            if (!have && cnt > 0 && cnt <= 24 && ns < 32) {
-                seen_s[ns++] = tbl;
-                char names[300]; int o = 0;
-                for (int k = 0; k < cnt && k < 14 && o < 270; k++) {
-                    uint32_t off = LD32(tbl + 0xb8ull * (uint64_t)k);
-                    char nm[20] = {0};
-                    for (int i = 0; i < 19; i++) { uint8_t ch = (uint8_t)LD8(tbl + off + (uint64_t)i); if (!ch) break; nm[i] = (char)ch; }
-                    o += snprintf(names + o, sizeof names - (size_t)o, "%s ", nm);
-                }
-                rt_log("avatar hair: small model %llx (not a hair, %d bones): %s", (unsigned long long)tbl, cnt, names);
-            }
-        }
-        if (dbg && tbl) {   // the first names of the model's own table, once per model address and class
-            static uint64_t seen_m[256]; static int seen_h[256], nseen_m, tl3;
-            int have = 0;
-            for (int q = 0; q < nseen_m; q++) have |= seen_m[q] == self && seen_h[q] == hairm;
-            if (!have && nseen_m < 256 && tl3++ < 200) {
-                seen_m[nseen_m] = self; seen_h[nseen_m++] = hairm;
-                char names[400]; int o = 0, cnt = 0;
-                for (int k = 0; k < 80 && o < 360; k++) {
-                    uint32_t off = LD32(tbl + 0xb8ull * (uint64_t)k);
-                    if (!off || off > 0x8000) break;
-                    cnt++;
-                    if (k < 14) { char nm[20] = {0}; for (int i = 0; i < 19; i++) { uint8_t ch = (uint8_t)LD8(tbl + off + (uint64_t)i); if (!ch) break; nm[i] = (char)ch; } o += snprintf(names + o, sizeof names - (size_t)o, "%s ", nm); }
-                }
-                rt_log("avatar fit: model %llx class hair %d: %d table entries: %s", (unsigned long long)self, hairm, cnt, names);
-                if (!hairm) {   // which FC_ bones does a class-0 model list
-                    char fcs[300]; int o2 = 0;
-                    for (int k = 0; k < 80 && o2 < 260; k++) {
-                        uint32_t off = LD32(tbl + 0xb8ull * (uint64_t)k);
-                        if (!off || off > 0x8000) break;
-                        char nm[20] = {0}; for (int i = 0; i < 19; i++) { uint8_t ch = (uint8_t)LD8(tbl + off + (uint64_t)i); if (!ch) break; nm[i] = (char)ch; }
-                        if (!strncmp(nm, "FC_", 3)) o2 += snprintf(fcs + o2, sizeof fcs - (size_t)o2, "%s ", nm);
-                    }
-                    rt_log("avatar fit:    its FC_ bones: %s", fcs);
-                }
-            }
-        }
-        if (dbg && tbl) {
-            static int dl;
-            char nm[24] = {0};
-            uint32_t no = LD32(elem);
-            for (int k = 0; k < 23 && no < 0x8000; k++) { uint8_t ch = (uint8_t)LD8(tbl + no + (uint64_t)k); if (!ch) break; nm[k] = (char)ch; }
-            if (dl++ < 400) rt_log("avatar fit: bone '%s' model %llx hair %d wearer rig %d bones", nm, (unsigned long long)self, hairm, wr->n);
-        }
         if (hairm) {
             uint32_t hh = fnv_name(tbl, LD32(elem));
             int w = -1;
@@ -1891,23 +1669,19 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                     ok = 1;
                 }
             }
-            if (dbg && !ok) { static int nk2; if (nk2++ < 100) rt_log("avatar fit: model %llx hair bone has no match in the wearer's rig and no head joint (w %d)", (unsigned long long)self, w); }
             if (ok) {
                 double dev = 0;
                 for (int a = 0; a < 3; a++) for (int b = 0; b < 4; b++) { double d = fx.m[a][b] - og.m[a][b]; if (d < 0) d = -d; if (d > dev) dev = d; }
-                if (dbg) rt_log("avatar fit:    -> w %d ok %d dev %.4f", w, ok, dev);
                 int tuned = 0;
-                if (dbg) { static int tl2; if (tl2++ < 100) rt_log("avatar fit: model %llx bone %d ok, dev %.4f, tune_ovr %d s %.2f page %d", (unsigned long long)self, w, dev, tune_ovr, tune_s, page); }
                 {
                     // a hair cut for the other gender (some bone of it sits at another height than in the wearer's skeleton): scale and
                     // lift it about the wearer's head joint, the whole hair alike so that its parts keep together
-                    double s = tune_s, dy = tune_dy, dz = tune_dz;
-                    if (!tune_ovr) { const double *d = capfix ? tune_x : cur_face >= 7 ? tune_f : tune_m; s = d[0]; dy = d[1]; dz = d[2]; }
+                    const double *d = capfix ? tune_x : cur_face >= 7 ? tune_f : tune_m;
+                    double s = d[0], dy = d[1], dz = d[2];
                     int hw2 = -1;
                     uint32_t hj2 = fnv_name_of("JU_head");
                     for (int i = 0; i < wr->n; i++) if (wr->h[i] == hj2) { hw2 = i; break; }
-                    if (tune_cset && hh == hj2) { s = tune_c[0]; dy = tune_c[1]; dz = tune_c[2]; }   // the head joint's bone: the scalp cap
-                    else if (!tune_ovr && !capfix && cur_face < 7 && hh == hj2) { s = tune_cm[0]; dy = tune_cm[1]; dz = tune_cm[2]; }   // the scalp cap of a female hair on a male head: its edge is the ear-shaped notch
+                    if (!capfix && cur_face < 7 && hh == hj2) { s = tune_cm[0]; dy = tune_cm[1]; dz = tune_cm[2]; }   // the scalp cap of a female hair on a male head: its edge is the ear-shaped notch
                     int root = 0;
                     int mg = -1;   // the Modify part of this bone: the scalp cap, or a strand bone by the letter after DJ_hair
                     {
@@ -1918,25 +1692,12 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                         if (hh == hj2) mg = MG_CAP;
                         else if (!strncmp(bn, "DJ_hair", 7)) mg = bn[7] == 'F' ? MG_FRONT : bn[7] == 'S' ? MG_SIDE : bn[7] == 'T' ? MG_TAIL : MG_REST;
                         if (mg == MG_SIDE) {   // the side locks' bones (DJ_hairSL..., DJ_hairSR...): a male head's ear sits further back than a female hair's cutout
-                            if (tune_sdset) { s = tune_sd[0]; dy = tune_sd[1]; dz = tune_sd[2]; }
-                            else if (!tune_ovr && !capfix && cur_face < 7) { s = tune_sm[0]; dy = tune_sm[1]; dz = tune_sm[2]; }
-                        }
-                    }
-                    if (mg < 0) {   // a bone of a hair that no part takes (its name, once): the next candidate for a part
-                        static uint32_t nm_seen[64]; static int nn;
-                        uint32_t hn = fnv_name(tbl, LD32(elem)); int have = 0;
-                        for (int q = 0; q < nn; q++) have |= nm_seen[q] == hn;
-                        if (!have && nn < 64) {
-                            char nb[20] = {0};
-                            uint32_t no2 = LD32(elem);
-                            for (int q = 0; q < 19 && no2 < 0x8000; q++) { uint8_t ch = (uint8_t)LD8(tbl + no2 + (uint64_t)q); if (!ch) break; nb[q] = (char)ch; }
-                            nm_seen[nn++] = hn;
-                            rt_log("avatar hair: hair bone '%s' belongs to no part", nb);
+                            if (!capfix && cur_face < 7) { s = tune_sm[0]; dy = tune_sm[1]; dz = tune_sm[2]; }
                         }
                     }
                     if (mg > MG_ALL) { seen_cnt[mg]++; if (root) seen_root++; else seen_acc |= 1u << mg; }   // the bare root bone "DJ_hair" is no strand: it does not make an "Other strands" part
                     // the fit's own tuning is for a hair cut for the other gender; a hair of the wearer's own gender starts from nothing (and takes the player's changes alike)
-                    int cross = page == 1 || force_cross || capfix || other_gender_hair(tbl, wr, dbg);
+                    int cross = page == 1 || capfix || other_gender_hair(tbl, wr);
                     mod_cross = cross;
                     if (!cross) { s = 1.0; dy = dz = 0.0; }
                     // A hair of the wearer's own gender keeps the bind of its own model: its bones were placed by the artists against the hair's own pose (the front bones of a
@@ -1961,15 +1722,11 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                         double gp[3];
                         if (has_g && group_root(tbl, mg, gp)) fx = m4_mul(fx, m4_about(gs, gtilt, gp, gdx, gdy, gdz));
                         tuned = 1;
-                        if (dbg) { static int tl; if (tl++ < 6000) rt_log("avatar fit: tuned model %llx bone %d: scale %.2f lift %.3f forward %.3f (page %d)", (unsigned long long)self, w, s, dy, dz, page); }
                     }
                 }
-                if (dbg && !((dev > 2e-3 || tuned) && dev < 0.5)) { static int nk; if (nk++ < 300) rt_log("avatar fit: model %llx bone %d kept: dev %.4f tuned %d", (unsigned long long)self, w, dev, tuned); }
                 if ((dev > 2e-3 || tuned) && dev < 0.5) {
                     for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) e->fix[4 * j + i] = (float)fx.m[i][j];
                     e->state = 2;
-                    static int logged;
-                    if (logged++ < 400) rt_log("avatar fit: bind of model %llx bone %d replaced (dev %.4f)%s", (unsigned long long)self, w, dev, w < 0 ? " by the head joint's offset" : "");
                 }
             }
         }

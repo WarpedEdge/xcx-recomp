@@ -107,7 +107,11 @@ static const char *side_path(char *out, size_t cap) {
     if (!dir || snprintf(out, cap, "%s/facial-hair.txt", dir) >= (int)cap) return NULL;
     return out;
 }
-// The picture file of the grids' icons (runtime/ui/beard_icons.h), in the profile folder; NULL without one.
+// The picture file of the grids' icons, in the profile folder: one square picture per face and style (the lower half of the face wearing the
+// style, seen the way the game's own grid icons see it), made on the player's machine from pictures of their own game (the tools
+// repository's scenarios/facial_hair_icons.py) and never shipped. Without it the grids show the game's icon with the style's number on it.
+// File: "XFIC", u32 tile (pixel side of one picture), u32 cols, u32 rows, then rows * tile lines of cols * tile RGBA pixels (sRGB, 8 bits).
+// Row r is face r (0 to 6); column c is Mustache style c + 1 for c < 4, Beard style c - 3 for c >= 4. NULL without a profile folder.
 const char *avatar_beard_icons_path(void) {
     static char path[1100];
     const char *dir = rt_config()->profile;
@@ -890,7 +894,7 @@ static const uint8_t nat_free[5] = {59, 60, 61, 62, 63};
 static const uint8_t nat_lend[8] = {58, 57, 56, 55, 54, 53, 52, 51};
 static PlatMutex nat_lock = PLAT_MUTEX_INIT;
 static struct { int on, face; uint8_t cell[N_NAT + 1]; } nat;   // cell[1..4] the Mustache styles' cells, cell[5..12] the Beard styles' (cell[0] unused)
-static uint8_t *atlas;           // the picture file (runtime/ui/beard_icons.h): the pixels, after its 16 byte header
+static uint8_t *atlas;           // the picture file (see avatar_beard_icons_path): the pixels, after its 16 byte header
 static uint32_t at_tile, at_cols, at_rows;
 static int atlas_state;          // 0 not tried, 1 loaded, -1 none
 

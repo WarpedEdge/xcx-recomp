@@ -25,8 +25,6 @@ base face. Every caller of that reader compares the result with the face. The bu
                  Modify row to the category items (runtime/avatar_hair.c, avatar_hair_cats)
   main+0x917160  entry: the text setter that takes a text table and a message id (the Modify row's label is our own text; the hook only
                  looks at it, runtime/avatar_hair.c, avatar_hair_text)
-  main+0x40bc48  entry: the game's "play sound" (sound manager in x0, id in w1): while the hair tab is open its calls are logged
-                 (runtime/avatar_hair.c, avatar_hair_snd), so the creator's own sounds can be named
   main+0x76dd5c  after `ldp x20, x19, [sp, #0x140]` (the list widget's layout call has returned): with the 8-row layouts
                  runtime/creator_layout.c adds to the list's file, play lay06 or lay07 and draw the row outside the 7-row window into mc_List08 (avatar_hair_listlay)
   main+0x5ad3f0  entry: the list widget's destructor; the row data built for mc_List08 is destroyed with it
@@ -48,7 +46,6 @@ TICK = 0x768d50
 IBIND = 0x9bca1c
 CATS = 0x76dd54
 TEXT = 0x917160
-SND = 0x40bc48
 LISTLAY = 0x76dd5c
 LISTFREE = 0x5ad3f0
 WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
@@ -56,7 +53,6 @@ WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
          ITEMS_DONE: 0xb9470e61,  # ldr w1, [x19, #0x70c]: the grid's items are built; the current hairstyle's position goes to the widget
          HIGE: 0xb9400008,        # ldr w8, [x0]: the row id of the handle in x0
          SETCURSOR: 0xa9bd7bfd,   # stp x29, x30, [sp, #-48]!
-         SND: 0xf943f409,         # ldr x9, [x0, #0x7e8]: the sound queue's count, the first instruction of the game's "play sound"
          LISTLAY: 0xa9544ff4,     # ldp x20, x19, [sp, #0x140]: the first instruction after the list widget's layout call
          LISTFREE: 0xa9bd7bfd,    # stp x29, x30, [sp, #-48]!: the list widget's destructor
          CATS: 0xb9470b61,        # ldr w1, [x27, #0x708]: the category cursor, the last instruction before the list widget's layout call
@@ -95,8 +91,6 @@ def entry(mod, address):
         return 'avatar_hair_tick(c);'
     if offset == TEXT:
         return 'if (avatar_hair_text(c)) return;'
-    if offset == SND:
-        return 'avatar_hair_snd(c);'
     if offset == LISTFREE:
         return 'avatar_hair_listfree(c);'
     return ''
@@ -110,7 +104,7 @@ def after(mod, address):
     if offset == IBIND:
         return 'avatar_hair_ibind(c, x19, x9);'
     if offset == POSE:
-        return 'avatar_hair_pose(c, sp_, x21, x0, x1);'
+        return 'avatar_hair_pose(c, x0);'
     if offset == LISTLAY:
         return 'avatar_hair_listlay(c, x27);'
     if offset == CATS:

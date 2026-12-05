@@ -23,7 +23,6 @@
 #include "imgui.h"
 #include "imgui_internal.h"   // SetFocusID, NavCursorVisible
 #include "backends/imgui_impl_vulkan.h"
-#include "ui/beard_icons.h"
 #include "ui/binds_page.h"
 extern "C" {
 #include "input_glyphs.h"
@@ -267,7 +266,6 @@ static void make_context(void) {
 
 static void vk_down(void) {
     if (!g_vk_ok) return;
-    beard_icons_release();
     ImGui_ImplVulkan_Shutdown();
     g_vk_ok = 0;
     g_font_scale = 0;
@@ -2633,7 +2631,6 @@ static void beard_labels_draw(const MenuTarget *t) {
     float box_a = dlg ? std::min(1.f, std::max(0.f, (float)((now_s - dlg_applied_time - 3.0 / 60) / (9.0 / 60)))) : 0.f;
     float under_a = sqrtf(1.f - box_a);
     float dim = dlg ? 0.5f : 1.f;
-    int face = avatar_beard_face();
     // The picture's rectangle in the window (picture_fit: stretch fills the window, keep leaves bars) and, inside it, the interface's: the game fits a
     // 16:9 interface in the middle of a wider picture (res_ui_fit), so on 3440x1440 the cells sit in the middle 0.744 of the picture's width.
     float gw = t->image_w > 0 ? (float)t->image_w : 16.f, gh = t->image_h > 0 ? (float)t->image_h : 9.f;
@@ -2680,19 +2677,6 @@ static void beard_labels_draw(const MenuTarget *t) {
         for (int c = 0; c < nc; c++) {
             am = ams[c];
             dl->PushClipRect(ImVec2(roundf(clips[c].x), roundf(clips[c].y)), ImVec2(roundf(clips[c].z), roundf(clips[c].w)), false);
-            // The picture of this face wearing the style (the icon file of runtime/ui/beard_icons.h), a little inside the cell so the game's frame stays; the game's own
-            // icon is under it (and is all there is without the file). Item 0 ("none") keeps the game's. The check mark of the game is under the picture, so it is drawn again.
-            uint64_t tex;
-            float uv[4];
-            if (i > 0 && face >= 0 && beard_icon_get(t, face, kind, i, &tex, uv)) {
-                float in = cellw * 0.045f;
-                dl->AddImageRounded((ImTextureID)(uintptr_t)tex, ImVec2(x0 + in, y0 + in), ImVec2(x0 + cellw - in, y0 + cellh - in), ImVec2(uv[0], uv[1]), ImVec2(uv[2], uv[3]),
-                                    shade(IM_COL32_WHITE), cellw * 0.04f);
-                if (i == checked) {
-                    ImVec2 tick[3] = {ImVec2(x0 + cellw * 0.66f, y0 + cellh * 0.20f), ImVec2(x0 + cellw * 0.76f, y0 + cellh * 0.30f), ImVec2(x0 + cellw * 0.92f, y0 + cellh * 0.08f)};
-                    dl->AddPolyline(tick, 3, shade(IM_COL32(44, 246, 200, 255)), 0, std::max(2.f, cellw * 0.045f));
-                }
-            }
             char buf[8];
             snprintf(buf, sizeof buf, i ? "%d" : "-", i);
             ImVec2 ts = ImGui::CalcTextSize(buf);

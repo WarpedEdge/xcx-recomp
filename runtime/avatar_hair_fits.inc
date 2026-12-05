@@ -1,8 +1,8 @@
 // The fit of single hairstyles, recorded by hand with the Modify window and taken over as the starting point of each hairstyle (the window then
 // shows them as scale 1.0 and no shift or tilt). One entry per hairstyle: key = row * 2 + 1 when the wearer is female, else row * 2; v[part][value]
 // with the parts in the order of MG_* (whole hair "All", scalp cap "Main", front, sides, tails, other strands) and the values scale change (0.05 = x1.05),
-// left/right, up/down, back/forward (metres) and tilt (degrees). The record of a creator session is written to <profile>/hair-modify-record.txt
-// (docs/character-creator.md, "Modify: fitting a hair by hand"). The list ends with the key 0xffffffff.
+// left/right, up/down, back/forward (metres) and tilt (degrees). The fits were recorded with a test driver
+// that is kept in the tools repository. The list ends with the key 0xffffffff.
 //
 // "faces" is the set of creator faces an entry applies to, one bit per face (0x7 = the male faces 0 to 2, presets 1 to 6). The first entry of a hairstyle whose set has the
 // wearer's face is used, so a refinement made on another face goes above the earlier entry of the hairstyle. A hairstyle that is one of the face's own eight (rows

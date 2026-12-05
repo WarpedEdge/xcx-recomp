@@ -39,8 +39,6 @@ WORDS = {0x962e24: 0xf9400808,   # ldr x8, [x0, #0x10]: the setter of a componen
 
 
 def verified(mod):
-    if os.environ.get('XCX_NO_BEARD_HOOKS'):   # a build without these hooks, to measure what they cost
-        return False
     if mod.name != 'main' or mod.nso.build_id != avatar_hair.BUILD:
         return False
     if mod.nso.source_sha256 != avatar_hair.SHA256 or mod.base != 0x7000000000:
