@@ -478,6 +478,13 @@ SMOOTH = 1e-5          # smoothing of the field that carries a shape from one fa
 CUT_UNDER = False
 END_TRIM = 0.004   # metres: the rear end of every beard (each side's last stretch behind the jaw) is cut off this far (a small trim; it does not remove the dark fin some strip beards show behind the jaw angle, see docs Result 15)
 GOATEE_CUT = True
+# The strip beards (1, 2 and 6: a thin band along the jaw) run level under the jaw for 6 cm and only turn up at the very end, where the skin's own jaw
+# line climbs gradually toward the ear, so on another face the rear half hung straight back under the jaw. Behind REAR_START (z, metres; the chin is at
+# about +0.06) every vertex of those beards is lifted by up to REAR_RISE (metres) at REAR_END, along a smooth curve, and put back on the skin there.
+REAR_DONORS = ('fc121001', 'fc121002', 'fc131003')
+REAR_RISE = 0.014
+REAR_START = 0.030
+REAR_END = -0.035
 
 
 def subdivide(verts, tris, levels):
@@ -740,6 +747,17 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
                     sd = sum((q[a] - qs[a]) * ns[a] for a in range(3))
                     err = max(-SMOOTH_FIX, min(SMOOTH_FIX, offk - sd))
                     wrapped[k] = tuple(q[a] + ns[a] * err for a in range(3))
+            if is_beard and REAR_RISE > 0 and D.name in REAR_DONORS:
+                for k in used:
+                    px, py, pz = wrapped[k]
+                    if abs(px) < 0.02 or pz >= REAR_START:
+                        continue
+                    t = min(1.0, (REAR_START - pz) / (REAR_START - REAR_END))
+                    t = t * t * (3 - 2 * t)
+                    qs0, ns0, _ = wrap_r.nearest((px, py, pz))
+                    sd0 = max(0.0, sum((px - qs0[0]) * ns0[0] + (py - qs0[1]) * ns0[1] + (pz - qs0[2]) * ns0[2] for _ in (0,)))
+                    qs, ns, _ = wrap_r.nearest((px, py + REAR_RISE * t, pz))
+                    wrapped[k] = tuple(qs[a] + ns[a] * sd0 for a in range(3))
             # a flat triangle between vertices of a curved face dips under the skin between them: where the middle of a triangle or of one of its
             # edges is closer than WRAP_CLEAR to the skin (or under it), its three vertices are lifted off the skin by the difference
             tri_list = [tuple(idx[i:i + 3]) for i in range(0, len(idx) - 2, 3)]
@@ -826,7 +844,10 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
                 struct.pack_into('<3f', v, 0, *wrapped[k])
             else:
                 struct.pack_into('<f', v, 8, struct.unpack_from('<f', v, 8)[0] + shift_of[k])
-            if P.get('spread_fn'):
+            if P.get('uv_const'):
+                assert vb['attrs'][2] == (5, 8)
+                struct.pack_into('<2f', v, 16, *P['uv_const'])
+            elif P.get('spread_fn'):
                 assert vb['attrs'][2] == (5, 8)
                 x, y = struct.unpack_from('<2f', raw_verts[k], 0)
                 struct.pack_into('<2f', v, 16, *P['spread_fn']((x - x0) / max(1e-6, x1 - x0), (y - y0) / max(1e-6, y1 - y0)))
@@ -994,7 +1015,8 @@ TEXTURED = ('fc121001', 'fc131002', 'fc131003')
 UPPER = ('fc121003', 'fc131001', 'fc131002', 'fc131003')    # the mustaches of faces 3 to 6
 LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003', 'fc181060', 'fc181030')   # the beards of faces 1 to 6, the NPC goatee, then the NPC full beard
 # The NPC full beard's own texture is only the thin edge of a beard (2 percent opaque, semi-transparent): the body of that beard is painted into the NPC's face
-# texture. Its shape is used with the beard texture of face 1 (24 percent opaque, the widest of the creator's) spread over it (spread_uv).
+# texture. Its shape is used with one solid texel of the beard texture of face 1 (24 percent opaque, the widest of the creator's): spreading the rows of that
+# texture over the shape (spread_uv) came out as folded strips.
 FULL_BEARD = 'fc181030'
 FULL_BEARD_TEXTURE = 'fc121001'
 # the heads of the male faces 0 to 6
@@ -1083,7 +1105,7 @@ def build_head(R, donors, material_choice, extra_z, levels=0):
                 T = donors[FULL_BEARD_TEXTURE]
                 tm = host_material(T, 'hige')
                 P['spec'] = (T, tm)
-                P['spread_fn'] = spread_uv(T, tm)
+                P['uv_const'] = flat_uv(T, tm)   # one solid texel of the beard texture: spreading its rows over this shape folded the picture into strips
         specs = list(dict.fromkeys(P['spec'] for P in parts))
         w_in, new_of, add_tex = add_donor_materials(R, specs, material)
         for P in parts:
@@ -1141,12 +1163,14 @@ def main():
     ap.add_argument('--beard-drop', type=float, default=0.0, help='move the beards this many metres down on every face')
     ap.add_argument('--no-mouth', action='store_true', help='with --wrap: do not move a shape up or down by the difference of the two faces\' mouth heights (MOUTH)')
     ap.add_argument('--subdivide', type=int, default=2, help='cut the triangles of every borrowed shape into 4**n (the shape then follows the curve of the face instead of cutting through it); 0 keeps the donor\'s triangles')
+    ap.add_argument('--rear-rise', type=float, default=0.014, help='lift the rear end of the strip beards (1, 2, 6) up the jaw by up to this many metres (0 = off)')
     ap.add_argument('--heads', default=','.join(HEADS), help='the heads to write')
     ap.add_argument('--upper', type=int, default=len(UPPER), help='debug: only the first n mustaches')
     ap.add_argument('--lower', type=int, default=len(LOWER), help='debug: only the first n beards')
     args = ap.parse_args()
     UPPER, LOWER = UPPER[:args.upper], LOWER[:args.lower]
-    global WRAP, WRAP_CLEAR, MOUTH_ON, CUT_UNDER, SMOOTH, BEARD_DROP, SMOOTH_FIX, BEARD_STRETCH, BEARD_SHRINK, END_TRIM
+    global WRAP, WRAP_CLEAR, MOUTH_ON, CUT_UNDER, SMOOTH, BEARD_DROP, SMOOTH_FIX, BEARD_STRETCH, BEARD_SHRINK, END_TRIM, REAR_RISE
+    REAR_RISE = args.rear_rise
     BEARD_SHRINK = args.beard_shrink
     END_TRIM = args.end_trim
     BEARD_STRETCH = not args.no_stretch

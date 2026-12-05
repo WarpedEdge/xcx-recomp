@@ -882,14 +882,14 @@ static void tick_body(Cpu *c) {
 // sheet of two cells each), while a hair item (kind 5) goes through the hair row's icon id to the hair icon table. Three hooks send the style items to the hair route: the icon
 // kind of an item with a virtual row id (VROW and up) becomes 5, the icon id reader answers the virtual row itself, and the cell lookup (main+0x546aec) answers the cell of
 // that virtual id. The male hair sheet (1664 x 416, 64 cells of 104 texels) has five blank cells (59 to 63);
-// a Beard grid needs seven, so its styles 6 and 7 borrow two hair icons (58, 57, 56 in turn: the first two that are not the worn hairstyle's, which the Style row shows)
+// the Mustache and Beard grids together need twelve, so seven of their styles borrow hair icons (58, 57, 56 ... in turn: the first seven that are not the worn hairstyle's, which the Style row shows)
 // for as long as the grid is on show. avatar_icon_patch (runtime/avatar_hair.c) paints the cells whenever the sheet is uploaded, and the grid's switch to or from
 // these cells raises the sheet's generation so that it is uploaded again before the frame that shows it is drawn. Item 0 ("none") keeps the game's icon.
-#define N_NAT 11                 // the Mustache's 4 styles, then the Beard's 7: both sets are painted whenever either grid is on show, so that going from one grid to the other changes no cell
+#define N_NAT 12                 // the Mustache's 4 styles, then the Beard's 8: both sets are painted whenever either grid is on show, so that going from one grid to the other changes no cell
 static const uint8_t nat_free[5] = {59, 60, 61, 62, 63};
-static const uint8_t nat_lend[7] = {58, 57, 56, 55, 54, 53, 52};
+static const uint8_t nat_lend[8] = {58, 57, 56, 55, 54, 53, 52, 51};
 static PlatMutex nat_lock = PLAT_MUTEX_INIT;
-static struct { int on, face; uint8_t cell[N_NAT + 1]; } nat;   // cell[1..4] the Mustache styles' cells, cell[5..11] the Beard styles' (cell[0] unused)
+static struct { int on, face; uint8_t cell[N_NAT + 1]; } nat;   // cell[1..4] the Mustache styles' cells, cell[5..12] the Beard styles' (cell[0] unused)
 static uint8_t *atlas;           // the picture file (runtime/ui/beard_icons.h): the pixels, after its 16 byte header
 static uint32_t at_tile, at_cols, at_rows;
 static int atlas_state;          // 0 not tried, 1 loaded, -1 none
@@ -904,7 +904,7 @@ static int atlas_load(void) {
     uint32_t hd[4] = {0, 0, 0, 0};
     if (size >= 16) memcpy(hd, f, sizeof hd);
     uint32_t tile = hd[1], cols = hd[2], rows = hd[3];
-    if (size < 16 || memcmp(f, "XFIC", 4) || !tile || tile > 1024 || cols < 11 || rows < 7 || size < 16 + (uint64_t)tile * tile * 4 * cols * rows) { free(f); return 0; }
+    if (size < 16 || memcmp(f, "XFIC", 4) || !tile || tile > 1024 || cols < 12 || rows < 7 || size < 16 + (uint64_t)tile * tile * 4 * cols * rows) { free(f); return 0; }
     atlas = f; at_tile = tile; at_cols = cols; at_rows = rows;
     atlas_state = 1;
     rt_log("avatar beard: the picture file %s is read (tile %u, %u x %u pictures): the grids' icons are native", path, tile, cols, rows);
@@ -917,7 +917,7 @@ int avatar_beard_native_possible(void) { return atlas_load(); }
 static void nat_assign(uint8_t cell[N_NAT + 1]) {
     int worn = avatar_hair_worn_cell(), k = 0, all[N_NAT];
     for (int i = 0; i < 5; i++) all[k++] = nat_free[i];
-    for (int i = 0; i < 7 && k < N_NAT; i++)
+    for (int i = 0; i < 8 && k < N_NAT; i++)
         if (nat_lend[i] != worn) all[k++] = nat_lend[i];
     cell[0] = 0;
     for (int i = 0; i < N_NAT; i++) cell[1 + i] = (uint8_t)all[i];
@@ -934,7 +934,7 @@ static void nat_on(void) {
     plat_mutex_unlock(&nat_lock);
     if (change) {
         avatar_icon_changed();
-        if (verbose()) rt_log("avatar beard: native icons on for face %d (Mustache cells %u %u %u %u, Beard cells %u %u %u %u %u %u %u)", face, cell[1], cell[2], cell[3], cell[4], cell[5], cell[6], cell[7], cell[8], cell[9], cell[10], cell[11]);
+        if (verbose()) rt_log("avatar beard: native icons on for face %d (Mustache cells %u %u %u %u, Beard cells %u %u %u %u %u %u %u %u)", face, cell[1], cell[2], cell[3], cell[4], cell[5], cell[6], cell[7], cell[8], cell[9], cell[10], cell[11], cell[12]);
     }
 }
 static void nat_off(void) {
@@ -984,10 +984,10 @@ int avatar_beard_iconno(Cpu *c) {
     if (!s) return 0;
     uint32_t id = LD32(s);
     if (LD16(s + 4) != 5 || id < VROW || id >= VROW_END) return 0;
-    uint32_t n = id & 0xff, beard = (id >> 8) & 1;   // the cell of the style: Mustache styles 1 to 4 are entries 1 to 4, Beard styles 1 to 7 entries 5 to 11
+    uint32_t n = id & 0xff, beard = (id >> 8) & 1;   // the cell of the style: Mustache styles 1 to 4 are entries 1 to 4, Beard styles 1 to 8 entries 5 to 12
     uint32_t cell = 0;
     plat_mutex_lock(&nat_lock);
-    if (n >= 1 && n <= (beard ? 7u : 4u)) cell = nat.cell[beard ? 4 + n : n];
+    if (n >= 1 && n <= (beard ? 8u : 4u)) cell = nat.cell[beard ? 4 + n : n];
     plat_mutex_unlock(&nat_lock);
     c->x[0] = cell;
     return 1;
