@@ -352,6 +352,11 @@ static void ctl_body(Cpu *c);
 void avatar_beard_ctl(Cpu *c) { uint64_t t0 = bperf_begin(); ctl_body(c); bperf_end(PF_CTL, t0); }
 static void ctl_body(Cpu *c) {
     cur_ctl = c->x[0];
+    if (verbose()) {   // what the game data holds for the player now, to compare with the creator's last record (the sidecar line written for it)
+        static uint64_t gd_logged;
+        uint64_t gd = LD64(GAMEDATA_PTR), k = gd ? record_key(gd + GD_PLAYER_RECORD) : 0;
+        if (k != gd_logged) { gd_logged = k; rt_log("avatar beard: the player's record in the game data is now %016llx (name %.8s), the creator's last was %016llx", (unsigned long long)k, gd ? (const char *)(uintptr_t)(gd + GD_PLAYER_RECORD) : "", (unsigned long long)last_key); }
+    }
     if (verbose()) {
         static unsigned n;
         if (n++ < 40) {

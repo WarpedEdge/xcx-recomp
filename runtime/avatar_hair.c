@@ -771,7 +771,19 @@ static volatile unsigned ui_tick_seen;   // frame_step_ticks() at the last avata
 static volatile int ui_ticked;
 static void ui_stamp(void) { ui_tick_seen = (unsigned)frame_step_ticks(); ui_ticked = 1; }
 static int ui_live_within(unsigned ticks) { return cur_ui && ui_ticked && (unsigned)frame_step_ticks() - ui_tick_seen < ticks; }
-static int ui_live(void) { return ui_live_within(20) || (ui_live_within(7200) && LD32(cur_ui + 0x68) == 41); }
+// The creator's UI object is freed when the creator closes (the game's Start, or leaving the screen), and its memory can be given back to the host: the
+// state word is read only while the page is still committed. (Reading it unguarded crashed the game after "Begin the game with this avatar?": the text
+// setter's hook asked for it with the object gone.)
+static int ui_word_readable(void) {
+    uint64_t a = cur_ui + 0x68, end = a + 4;
+    for (uint64_t pg = a & ~0xfffull; pg < end; pg += 0x1000) {
+        uint64_t pe = pg + 0x1000;
+        int st = plat_mem_state(pg, pe, &pe);
+        if (st != PLAT_PROT_RW && st != PLAT_PROT_READ) return 0;
+    }
+    return 1;
+}
+static int ui_live(void) { return ui_live_within(20) || (ui_live_within(7200) && ui_word_readable() && LD32(cur_ui + 0x68) == 41); }
 static int hair_tab_active(void) { return ui_live() && LD16(cur_ui + 0x5fc) == 5; }
 static int grid_focus(void) { return ui_live() && LD32(cur_ui + 0x758) == 1; }
 
