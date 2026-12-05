@@ -315,6 +315,36 @@ static int gname(uint64_t entry, char *out, size_t cap) {
     out[cap - 1] = 0;
     return 1;
 }
+// ---- the field: the player's own avatar
+// The game keeps the player's avatar record in its game data object (the first of the characters' records, 0xf8 bytes into it, the same 0x94 byte layout the creator edits;
+// the name comes first). The picks the creator saved in the sidecar are keyed by that record, so the avatar in the field finds its own line. Only a record the sidecar knows is
+// styled: an avatar without picks keeps what the game draws.
+#define MAIN_BASE 0x7000000000ull
+#define GAMEDATA_PTR (MAIN_BASE + 0x1DC1408ull)   // the game data object (null until a save is loaded), the same pointer runtime/mod_state.c reads
+#define GD_PLAYER_RECORD 0xf8u
+static uint32_t fst[2];                  // the picks of the player's avatar in the field: [0] Mustache, [1] Beard
+static int fst_valid;                    // the sidecar knows the player's record
+static unsigned fst_tick = ~0u;
+static void field_styles(void) {         // read again at most twice a second: a loop of the controller asks many times
+    unsigned now = (unsigned)frame_step_ticks();
+    if (fst_tick != ~0u && now - fst_tick < 30) return;
+    fst_tick = now;
+    fst_valid = 0; fst[0] = fst[1] = 0;
+    uint64_t gd = LD64(GAMEDATA_PTR);
+    if (!gd) return;
+    uint64_t key = record_key(gd + GD_PLAYER_RECORD);
+    int i = side_find(key);
+    static uint64_t logged_key; static int logged_found = -1;
+    if (verbose() && (key != logged_key || (i >= 0) != logged_found)) {   // once per change: the game's record of the player, and whether the sidecar knows it
+        logged_key = key; logged_found = i >= 0;
+        rt_log("avatar beard: the player's record in the game data is %016llx (name %.8s): %s", (unsigned long long)key, (const char *)(uintptr_t)(gd + GD_PLAYER_RECORD), i >= 0 ? "the sidecar has picks for it" : "no picks in the sidecar");
+    }
+    if (i < 0) return;
+    fst[0] = side[i].st[0]; fst[1] = side[i].st[1];
+    fst_valid = 1;
+}
+static int cur_field;          // the model being built is the player's avatar in the field (set by the component hook)
+
 static uint64_t cur_ctl;       // the controller whose loop is running
 static uint64_t styled_ctl;    // the controller that shows picked styles (the creator's avatar), refreshed by the UI update
 
@@ -335,13 +365,17 @@ static void ctl_body(Cpu *c) {
     }
 }
 
-// Which components draw for the controller now: 1 when the creator's avatar and the item picked or under the cursor is n.
+// Which components draw for the controller now: 1 when the creator's avatar (or the player's in the field) and the item picked or under the cursor is n.
 static int wanted(const char *nm, int *styled) {
     *styled = 0;
-    if (!feature_on() || !creator_live() || !cur_ctl || cur_ctl != styled_ctl) return 0;
+    if (!feature_on() || !cur_ctl) return 0;
+    uint32_t mu, be;
+    if (cur_field) { mu = fst[0]; be = fst[1]; }
+    else if (creator_live() && cur_ctl == styled_ctl) { mu = eff(0); be = eff(1); }
+    else return 0;
     *styled = 1;
     int up, n = style_name(nm, &up);
-    return n && (uint32_t)n == eff(up ? 0 : 1);
+    return n && (uint32_t)n == (up ? mu : be);
 }
 
 // The numbered components (higeU<n>, higeD<n>) exist only in the head files of tools/beard_mod.py and the game never sets them, so the game's own value
@@ -378,6 +412,13 @@ static void component_body(Cpu *c) {
         if (!strcmp(mode, "show")) { value = 1.0f; memcpy(&c->v[0], &value, sizeof value); return; }
     }
     if (!feature_on()) return;
+    cur_field = 0;
+    if (!creator_shown()) {   // not the creator's avatar: the player's own in the field is the one whose head carries the numbered components, when the sidecar knows its record
+        uint64_t d = LD64(F), n = d ? LD32(d + 0x74) : 0;
+        int numbered = 0;
+        for (uint32_t i = 0; i < n && i < 256 && !numbered; i++) { uint64_t np = LD64(arr + (uint64_t)i * 0xb0); numbered = np && hige_numbered(np); }
+        if (numbered) { field_styles(); cur_field = fst_valid; }
+    }
     int styled;
     int want = wanted(text, &styled);
     static int nofix = -1, dump = -1;

@@ -2,7 +2,7 @@
 
 What the Mustache and Beard rows of the creator's Hair tab do in this port, how the game draws and stores facial hair, and how the shared style list is built. Hairstyles, the Modify row and the category list are in [character-creator.md](character-creator.md). All addresses are offsets in the 2.0.0 `main`.
 
-Status: checked on Linux with scripted input and by hand, on all seven male faces. Not checked: Windows, the field and cutscenes (the player's own avatar does not show the picked styles there yet), the Modify window with a borrowed style after a restart. The hooks are built only with `gen.py --avatar-hair-hook`.
+Status: checked on Linux with scripted input and by hand, on all seven male faces. The player's own avatar in the field takes the picks from the sidecar (see "In the field"). Not checked: Windows, cutscenes, a front view of the field avatar, that the record the creator confirms is the one the game data holds afterwards, the Modify window with a borrowed style after a restart. The hooks are built only with `gen.py --avatar-hair-hook`.
 
 ## What the player gets
 
@@ -63,7 +63,13 @@ Each head gets one component per style, `higeU<n>` and `higeD<n>`. On the donor'
 
 `<profile>/facial-hair.txt`: one line `<hash> <Mustache> <Beard>` per avatar. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits. It is written when an item is picked and when the record changes by a few bytes while a style is on, and read when the creator loads a different record (a preset, a saved avatar). A record that says "on" with no line gets the face's own style (faces 3 to 6) or style 1. Everything resets when the creator goes back to the base selection.
 
-Limits: two avatars whose records differ only in the two bits share a line; the file keeps the last 512 lines; the avatar in the field is not styled (it shows the game's own components); there is no record field to hold the number.
+Limits: two avatars whose records differ only in the two bits share a line; the file keeps the last 512 lines; there is no record field to hold the number.
+
+## In the field
+
+The game keeps the player's avatar record in its game data object (the pointer at `main+0x1DC1408`, the same one `runtime/mod_state.c` reads), `0xf8` bytes in: the name first, then the `0x94` byte layout the creator edits. `field_styles` hashes it like the creator's record and looks the hash up in the sidecar. A model that is not the creator's and has numbered `hige` components (a head from the mod) is the player's avatar in the field; when the sidecar knows its record, the component hook sets the numbered components to the picks, as in the creator. A record the sidecar does not know leaves the game's own components alone.
+
+Checked with a test profile: a sidecar line for the record of the profile's save (`XCX_BEARD_TRACE=1` logs "the player's record in the game data is <hash> (name ...)" and whether the sidecar has picks for it); the sweep then showed Mustache 3 and Beard 6 set (`XCX_BEARD_DUMP=1`). Not checked: the picture from the front, and that a record the creator confirms has the same hash in the game data afterwards.
 
 ## Icons
 
@@ -92,7 +98,7 @@ The Modify row edits the Mustache or Beard style picked last; after a hairstyle 
 ## Limits and open points
 
 - A borrowed style is the donor's geometry with the donor's material: only a face's own styles look exactly like the game's real facial hair. Behind the jaw, where the skin faces down, a short dark flat edge of a beard can show from low side angles (beards 3 and 5 on some faces); cutting it leaves holes, so it stays.
-- The picked styles show in the creator only. The field's avatar uses the game's own components.
+- The field's avatar shows the sidecar's styles at their built-in fit; a fit the player changed with Modify is not applied there. Any other avatar head in the field (a hired avatar) would show the same picks.
 - With the mod on the frame rate fell over several minutes of the creator scene in one measurement (198 to 175 fps); the hooks' own time cannot explain it and the cause is not found.
 - The creator's hover loads preview records with different bytes; the sidecar and the picks survive them (`avatar_beard_loaded`).
 - Other things tried and dropped: `--material auto` (the head's own beard material: a washed-out smear), spreading one beard texture over a borrowed shape (zigzag weave, folded strips on the NPC full beard), one flat texture coordinate (a plate), skin weights copied from the nearest skin vertex (no change), overlays for the pictures (the game's own icon shows under them whenever the game fades or covers a cell). The research that led here is in the tools repository's `database/facial-hair/`.
