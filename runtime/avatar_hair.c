@@ -1127,6 +1127,10 @@ static int row8_build(Cpu *c, uint64_t w) {
     row8_name(name, "mc_List08");
     c->x[8] = h1;
     rt_call(c, F_PANE_FIND, 2, w + 0x4c0, name);
+    if (!LD64(h1)) {   // the layout the game loaded has no mc_List08 (it was not served the 8-row copy): looking a child up in no pane crashed the game
+        rt_log("avatar hair: row data for mc_List08 not built (the layout has no pane of that name: see the creator layout line)");
+        return 0;
+    }
     uint64_t node = rt_call(c, F_PANE_CHILD, 2, h1, S_ROW_CHILD);
     rt_call(c, F_HANDLE_MAKE, 4, h2, node, 0, 0);
     int ok = 0;
