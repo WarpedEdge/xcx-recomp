@@ -54,6 +54,7 @@ WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
          HIGE: 0xb9400008,        # ldr w8, [x0]: the row id of the handle in x0
          SETCURSOR: 0xa9bd7bfd,   # stp x29, x30, [sp, #-48]!
          LISTLAY: 0xa9544ff4,     # ldp x20, x19, [sp, #0x140]: the first instruction after the list widget's layout call
+         TEXT: 0xa9be7bfd,        # stp x29, x30, [sp, #-32]!: the text setter that takes a text table and a message id
          LISTFREE: 0xa9bd7bfd,    # stp x29, x30, [sp, #-48]!: the list widget's destructor
          CATS: 0xb9470b61,        # ldr w1, [x27, #0x708]: the category cursor, the last instruction before the list widget's layout call
          IBIND: 0x3cc68126,       # ldur q6, [x9, #104]: the last load of a bone's inverse bind matrix in the palette builder
@@ -61,6 +62,13 @@ WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
          TICK: 0xa9be7bfd,        # stp x29, x30, [sp, #-32]!: the UI update's first instruction
          BUILDER: 0xd101c3ff,     # sub sp, sp, #0x70
          ICON_MASK: 0x12003c00}   # and w0, w0, #0xffff
+
+
+def validate_patches(table):
+    """An instruction patch on a hook's site would replace the instruction the hook is verified against and sits beside."""
+    for off in table.sites.get('main', {}):
+        if off in WORDS:
+            raise ValueError(f'Avatar hair: patch at the hooked site main+{off:#x}')
 
 
 def verified(mod):
@@ -102,13 +110,13 @@ def after(mod, address):
     if offset == ICON_MASK:
         return 'c->x[0] = avatar_hair_icon(c->x[0]);'
     if offset == IBIND:
-        return 'avatar_hair_ibind(c, x19, x9);'
+        return 'avatar_hair_ibind(c, c->x[19], c->x[9]);'
     if offset == POSE:
-        return 'avatar_hair_pose(c, x0);'
+        return 'avatar_hair_pose(c->x[0], c->x[19]);'
     if offset == LISTLAY:
-        return 'avatar_hair_listlay(c, x27);'
+        return 'avatar_hair_listlay(c, c->x[27]);'
     if offset == CATS:
-        return 'c->x[1] = avatar_hair_cats(x27, c->x[1]);'
+        return 'c->x[1] = avatar_hair_cats(c->x[27], c->x[1]);'
     if offset == ITEMS_DONE:
         return 'c->x[1] = avatar_hair_items(c->x[19], c->x[1]);'
     return None

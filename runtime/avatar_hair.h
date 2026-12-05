@@ -23,7 +23,7 @@ int avatar_hair_text(Cpu *c);
 // list's layout is then served with its 8th row (runtime/creator_layout.c).
 int avatar_hair_layout_wanted(void);
 void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem);
-void avatar_hair_pose(Cpu *c, uint64_t wrap);
+void avatar_hair_pose(uint64_t wrap, uint64_t chr);
 
 // Called at the entry of the AvtChrID reader (x0 = the row handle). 1 when the row is an extra of the current face: x0 is then the
 // face, as if the row belonged to it, and the reader must return at once; 0 leaves the reader to run.

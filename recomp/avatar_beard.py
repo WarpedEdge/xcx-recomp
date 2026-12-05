@@ -38,6 +38,13 @@ WORDS = {0x962e24: 0xf9400808,   # ldr x8, [x0, #0x10]: the setter of a componen
          0x546aec: 0xb9400008}   # ldr w8, [x0]: the icon id's reader of the cell number
 
 
+def validate_patches(table):
+    """An instruction patch on a hook's site would replace the instruction the hook is verified against and sits beside."""
+    for off in table.sites.get('main', {}):
+        if off in WORDS:
+            raise ValueError(f'Avatar beard: patch at the hooked site main+{off:#x}')
+
+
 def verified(mod):
     if mod.name != 'main' or mod.nso.build_id != avatar_hair.BUILD:
         return False

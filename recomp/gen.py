@@ -978,6 +978,9 @@ def main():
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
     render_lists.validate_patches(table)
+    if args.avatar_hair_hook:
+        avatar_hair.validate_patches(table)
+        avatar_beard.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
