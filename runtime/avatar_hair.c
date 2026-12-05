@@ -1128,7 +1128,7 @@ static int row8_build(Cpu *c, uint64_t w) {
     c->x[8] = h1;
     rt_call(c, F_PANE_FIND, 2, w + 0x4c0, name);
     uint64_t node = rt_call(c, F_PANE_CHILD, 2, h1, S_ROW_CHILD);
-    rt_call(c, F_HANDLE_MAKE, 4, h2, node, 0, 0);
+    rt_call(c, F_HANDLE_MAKE, 4, h2, node, (uint64_t)0, (uint64_t)0);   // rt_call reads every argument as 64 bits: a plain int 0 leaves the upper half of its stack slot undefined, which reached the game as 0x100000000 and crashed it
     int ok = 0;
     if (LD64(h2)) {   // a handle is {node, id}: no node, no part
         c->x[8] = h3;
@@ -1178,7 +1178,7 @@ void avatar_hair_listlay(Cpu *c, uint64_t ui) {
         uint64_t keep_b = b, keep_slot = LD64(w + 0x948);
         ST64(w + 0x498, items);
         ST64(w + 0x948, row8_mem + 0x400);
-        rt_call(c, F_ROW_DRAW, 3, w, 7, 0xff);
+        rt_call(c, F_ROW_DRAW, 3, w, (uint64_t)7, (uint64_t)0xff);
         ST64(w + 0x948, keep_slot);
         ST64(w + 0x498, keep_b);
     }
