@@ -263,10 +263,21 @@ static void assign_npc(uint32_t face) {
 
 static uint64_t cur_builder;   // the hair list builder's object (list face at +0xbe0), noted at each build
 static void driver_start(void);
+static int ui_live(void);
+static volatile unsigned builder_tick;   // frame_step_ticks() at the last list build
+static volatile int builder_seen;
+
+// The creator is up: its per-frame update ran lately, or its list was just built (the build comes before the first update). The hooks on
+// the game's table readers and on the skinning step answer only then, so a hair in the field (the player's own avatar, story characters,
+// NPCs) is left as the game made it.
+static int creator_up(void) {
+    return ui_live() || (builder_seen && (unsigned)frame_step_ticks() - builder_tick < 20);
+}
 
 void avatar_hair_face(uint64_t self, uint64_t face) {
     parse();
     cur_builder = self;
+    builder_tick = (unsigned)frame_step_ticks(); builder_seen = 1;
     driver_start();
     if ((uint32_t)face != cur_face) {
         if (cur_face != 0xffffffffu && page != 0 && !custom) { page = 0; build_default(); }   // another base face (the gender or the face was changed): its own page first (a page change by the player marks the face unknown, see page_apply)
@@ -286,7 +297,7 @@ static int native_face(uint32_t row) {
 }
 
 int avatar_hair_avt(Cpu *c) {
-    if (!n_extra || cur_face == 0xffffffffu) return 0;
+    if (!n_extra || cur_face == 0xffffffffu || !creator_up()) return 0;
     uint32_t row = LD32(c->x[0]);
     if (page && !custom && cur_face <= 13 && native_face(row) == (int)cur_face && !listed(cur_face, row)) {
         c->x[0] = 0xffff;   // the face's own rows are not on this page: another face
@@ -308,7 +319,7 @@ int avatar_hair_avt(Cpu *c) {
 // handle (its first word is the row number).
 int avatar_hair_iconid(Cpu *c) {
     if (avatar_beard_iconid(c)) return 1;   // a facial-hair style item's virtual row (native icons, runtime/avatar_beard.c)
-    if (!n_npc || cur_face > 13) return 0;
+    if (!n_npc || cur_face > 13 || !creator_up()) return 0;
     uint32_t row = LD32(c->x[0]);
     for (int i = 0; i < n_npc; i++) {
         if (npc[i].row != row) continue;
@@ -348,7 +359,7 @@ static uint32_t natural_rows(uint32_t face, uint32_t *out) {   // the rows of fa
 // the beard and mustache are part of each head's own assets (the older faces show them, the faces 0 to 2 lack some), so the
 // extra tabs only offer choices that do not show on those heads.
 int avatar_hair_hige(Cpu *c) {
-    if (c->x[30] != 0x700076d814ull) return 0;
+    if (c->x[30] != 0x700076d814ull || !creator_up()) return 0;
     // On when XCX_HAIR_BEARDS is set (0 turns it off), else when the beard mod (tools/beard_mod.py) is installed: its head
     // models give faces 0 to 2 the facial hair they lack, so the tabs then show something on every male face.
     const char *env = cfg_get("XCX_HAIR_BEARDS");
@@ -528,14 +539,15 @@ static void sheet_save(int sheet) {   // under ov_lock
     char path[PLAT_PATH_MAX * 2 + 40];
     if (saved_written[sheet] || !saved[sheet][0] || !saved[sheet][1] || !sheet_path(sheet, path, sizeof path)) return;
     saved_written[sheet] = 1;
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
     uint32_t hd[3] = {0x31534948u, (uint32_t)saved_len[sheet][0], (uint32_t)saved_len[sheet][1]};
-    fwrite(hd, sizeof hd, 1, f);
-    fwrite(saved[sheet][0], 1, saved_len[sheet][0], f);
-    fwrite(saved[sheet][1], 1, saved_len[sheet][1], f);
-    fclose(f);
-    rt_log("avatar hair: the %s icon sheet is saved (%s)", sheet ? "female" : "male", path);
+    size_t total = sizeof hd + saved_len[sheet][0] + saved_len[sheet][1];
+    uint8_t *buf = malloc(total);   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
+    if (!buf) return;
+    memcpy(buf, hd, sizeof hd);
+    memcpy(buf + sizeof hd, saved[sheet][0], saved_len[sheet][0]);
+    memcpy(buf + sizeof hd + saved_len[sheet][0], saved[sheet][1], saved_len[sheet][1]);
+    if (plat_file_write_atomic(path, buf, total)) rt_log("avatar hair: the %s icon sheet is saved (%s)", sheet ? "female" : "male", path);
+    free(buf);
 }
 
 static void sheet_load(int sheet) {   // under ov_lock
@@ -1464,11 +1476,11 @@ static void keep_sex_rig(int k, RigW *rw) {
 }
 
 // Entry of the skinning's per-bone step: keeps the skeleton file of the creator's male and female wearers (avatar_hair_ibind compares a hair's bind with it).
-void avatar_hair_pose(Cpu *c, uint64_t wrap) {
+void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
     static int mode = -1;
     if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || strcmp(v, "0"); }   // on unless XCX_HAIR_FIT=0
     if (!mode) return;
-    uint64_t self = LD64(wrap), chr = c->x[19];
+    uint64_t self = LD64(wrap);   // not gated on creator_up: the wearer's skeleton is skinned before the creator's list is built, and keeping a copy changes nothing in the game
     uint64_t data = self ? LD64(self + 0x40) : 0;
     if (!data || LD32(data) != 0x4d584d44) return;
     uint64_t cand[3] = {LD64(chr + 0x300), LD64(chr + 0x2f8), LD64(LD64(chr + 0x28) + 8)}, rig = 0;
@@ -1626,7 +1638,7 @@ int avatar_hair_listbar(float *pos, float *len) {
 void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
     static int mode = -1;
     if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || strcmp(v, "0"); }   // on unless XCX_HAIR_FIT=0
-    if (!mode || cur_face > 13 || !cur_grid) return;
+    if (!mode || cur_face > 13 || !cur_grid || !creator_up()) return;
     RigW *wr = sex_rw[cur_face >= 7];
     if (!wr) return;
     int capfix = cap_fix_wanted();
