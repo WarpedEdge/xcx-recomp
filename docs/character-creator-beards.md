@@ -2,7 +2,7 @@
 
 What the Mustache and Beard rows of the creator's Hair tab do in this port, how the game draws and stores facial hair, and how the shared style list is built. Hairstyles, the Modify row and the category list are in [character-creator.md](character-creator.md). All addresses are offsets in the 2.0.0 `main`.
 
-Status: checked on Linux with scripted input and by hand, on all seven male faces. The player's own avatar in the field takes the picks from the sidecar (see "In the field"). Not checked: Windows, cutscenes, a front view of the field avatar, that the record the creator confirms is the one the game data holds afterwards, the Modify window with a borrowed style after a restart. The hooks are built only with `gen.py --avatar-hair-hook`.
+Status: checked on Linux with scripted input and by hand, on all seven male faces. The player's own avatar in the field takes the picks from the sidecar (see "In the field"). Checked from a new game: the avatar made in the creator, with Beard 5, shows it in the opening cutscene. Not checked: Windows, the free field after the intro, a fit changed with Modify in the field, the Modify window with a borrowed style after a restart. The hooks are built only with `gen.py --avatar-hair-hook`.
 
 ## What the player gets
 
@@ -69,7 +69,7 @@ Limits: two avatars whose records differ only in the two bits share a line; the 
 
 The game keeps the player's avatar record in its game data object (the pointer at `main+0x1DC1408`, the same one `runtime/mod_state.c` reads), `0xf8` bytes in: the name first, then the `0x94` byte layout the creator edits. `field_styles` hashes it like the creator's record and looks the hash up in the sidecar. A model that is not the creator's and has numbered `hige` components (a head from the mod) is the player's avatar in the field; when the sidecar knows its record, the component hook sets the numbered components to the picks, as in the creator. A record the sidecar does not know leaves the game's own components alone.
 
-Checked with a test profile: a sidecar line for the record of the profile's save (`XCX_BEARD_TRACE=1` logs "the player's record in the game data is <hash> (name ...)" and whether the sidecar has picks for it); the sweep then showed Mustache 3 and Beard 6 set (`XCX_BEARD_DUMP=1`). Not checked: the picture from the front, and that a record the creator confirms has the same hash in the game data afterwards.
+Checked from a new game, by script: Hair tab, Beard 5, Confirm, Finish, Start. The record in the game data then hashes to the key the creator wrote to the sidecar (`7f039d88b8344190`, `XCX_BEARD_TRACE=1` logs both), and the avatar in the opening cutscene wears the beard. Also checked with a copy of the template save and a hand-written sidecar line: the sweep sets Mustache 3 and Beard 6.
 
 ## Icons
 
