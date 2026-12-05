@@ -359,7 +359,7 @@ static uint32_t natural_rows(uint32_t face, uint32_t *out) {   // the rows of fa
 // the beard and mustache are part of each head's own assets (the older faces show them, the faces 0 to 2 lack some), so the
 // extra tabs only offer choices that do not show on those heads.
 int avatar_hair_hige(Cpu *c) {
-    if (c->x[30] != 0x700076d814ull || !creator_up()) return 0;
+    if (c->x[30] != 0x700076d814ull) return 0;   // the creator's category list is the only caller from this address; not gated on creator_up(), which is still false the first time the hair tab opens
     // On when XCX_HAIR_BEARDS is set (0 turns it off), else when the beard mod (tools/beard_mod.py) is installed: its head
     // models give faces 0 to 2 the facial hair they lack, so the tabs then show something on every male face.
     const char *env = cfg_get("XCX_HAIR_BEARDS");
