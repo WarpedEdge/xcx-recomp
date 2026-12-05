@@ -3,7 +3,7 @@
 
 The creator's male faces 0 to 2 have no (or only half) facial hair in their head models, and faces 3 to 6 have one shape of each.
 This tool makes the head models of all seven male faces (`fc111002`, `fc121001`, `fc121002`, `fc121003`, `fc131001` to `fc131003`)
-carry one extended component per style of one shared list (4 mustaches, 7 beards, see UPPER and LOWER), so runtime/avatar_beard.c
+carry one extended component per style of one shared list (4 mustaches, 8 beards, see UPPER and LOWER), so runtime/avatar_beard.c
 can switch exactly one of them on for the avatar of the creator:
 
     <out>/romfs/chr/fc/fc111002.wimdo, fc111002.wismt, ...
@@ -183,40 +183,7 @@ class Head:
         return out
 
 
-# ---- the low-resolution textures of a head (the Mibl blocks at the end of its vertex stream) ------------------------------------------------------
-# They are the same pictures as the streamed full-size textures, only small (32 x 8 for an eyebrow, 32 x 32 for a beard), and tell which parts of
-# a material's texture are opaque. BC7 and BC5 in Tegra block-linear order; needs Pillow for the block decoding.
-TEXTURE_FORMATS = {77: 7, 75: 5, 66: 1, 68: 3}
-
-
-def gob_offset(x, y):
-    """Byte offset of (byte column x of a 64-byte row, row y of 8) inside a 512-byte GOB."""
-    return ((x % 64) // 32) * 256 + ((y % 8) // 2) * 64 + ((x % 32) // 16) * 32 + (y % 2) * 16 + (x % 16)
-
-
-def deswizzle(data, width_bytes, rows, block_height):
-    """Block-linear order (GOBs of 64 x 8 bytes, block_height GOBs tall) to linear rows."""
-    gobs_x = (width_bytes + 63) // 64
-    out = bytearray(width_bytes * rows)
-    for y in range(rows):
-        for x in range(width_bytes):
-            gob = ((y // 8 // block_height) * gobs_x + x // 64) * block_height + (y // 8) % block_height
-            src = gob * 512 + gob_offset(x, y)
-            if src < len(data):
-                out[y * width_bytes + x] = data[src]
-    return bytes(out)
-
-
-def head_textures(head):
-    """[(data start, data end, width, height, format)] of the head's low-resolution textures, in the order the materials index them."""
-    import re
-    vd, out, start = head.vd, [], head.entries[2][0]
-    for m in re.finditer(b'LBIM', vd):
-        o = m.start()
-        size, w, h, depth, view, fmt, mips, ver = struct.unpack_from('<8I', vd, o - 32)
-        out.append((start, o - 36, w, h, fmt))
-        start = o + 4
-    return out
+# ---- materials ----------------------------------------------------------------------------------------------------------------------------------
 
 
 def material_texture_indexes(head, material):
@@ -224,98 +191,6 @@ def material_texture_indexes(head, material):
     base = mt + u32(w, mt) + 0x88 * material
     toff, tcnt = u32(w, base + 0x3c), u32(w, base + 0x40)
     return [struct.unpack_from('<HH', w, mt + toff + 4 * k)[0] for k in range(tcnt)]
-
-
-def material_alpha(head, material):
-    """(width, height, rows of alpha 0..255) of the first texture of `material`, or None when it is not a BC7 texture."""
-    from PIL import Image
-    idx = material_texture_indexes(head, material)
-    texs = head_textures(head)
-    if not idx or idx[0] >= len(texs):
-        return None
-    a, b, w, h, fmt = texs[idx[0]]
-    if TEXTURE_FORMATS.get(fmt) != 7 or w < 8:
-        return None
-    wb, hb = (w + 3) // 4, (h + 3) // 4
-    bh = 1
-    while bh < 16 and bh * 8 < hb:
-        bh *= 2
-    lin = deswizzle(head.vd[a:b], wb * 16, hb, bh)
-    im = Image.frombytes('RGBA', (w, h), lin, 'bcn', 7)
-    px = im.tobytes()
-    return w, h, [[px[4 * (y * w + x) + 3] for x in range(w)] for y in range(h)]
-
-
-def mesh_uv_triangles(head, material):
-    """The texture-space triangles of the first mesh that uses `material`."""
-    mesh = next(m for m in head.meshes if m[5] == material)
-    vb, ib = head.vbs[mesh[2]], head.ibs[mesh[3]]
-    idx = struct.unpack_from('<%dH' % ib['count'], head.vd, ib['off'])
-    uv = {k: struct.unpack_from('<2f', head.vd, vb['off'] + k * vb['stride'] + 16) for k in set(idx)}
-    return [[uv[idx[i + j]] for j in range(3)] for i in range(0, len(idx) - 2, 3)]
-
-
-def texture_flip(head, material, alpha):
-    """True when the mesh's v coordinate counts from the bottom of the picture (the orientation under which the mesh's own triangles land on opaque texels)."""
-    w, h, rows = alpha
-    best = {}
-    for flip in (False, True):
-        hit = n = 0
-        for t in mesh_uv_triangles(head, material):
-            u, v = (sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3)
-            y = int((1 - v if flip else v) * h)
-            x = int(u * w)
-            if 0 <= x < w and 0 <= y < h:
-                n += 1
-                hit += rows[y][x] >= 128
-        best[flip] = hit / max(1, n)
-    return best[True] > best[False]
-
-
-def interior_texel(alpha):
-    """(x, y) of the opaque texel farthest from every transparent one (chamfer distance): the safest single point to sample."""
-    w, h, rows = alpha
-    INF = 10 ** 6
-    d = [[0 if rows[y][x] < 128 else INF for x in range(w)] for y in range(h)]
-    for y in range(h):
-        for x in range(w):
-            for dx, dy in ((-1, 0), (0, -1), (-1, -1), (1, -1)):
-                xx, yy = x + dx, y + dy
-                if 0 <= xx < w and 0 <= yy < h:
-                    d[y][x] = min(d[y][x], d[yy][xx] + 1)
-    for y in range(h - 1, -1, -1):
-        for x in range(w - 1, -1, -1):
-            for dx, dy in ((1, 0), (0, 1), (1, 1), (-1, 1)):
-                xx, yy = x + dx, y + dy
-                if 0 <= xx < w and 0 <= yy < h:
-                    d[y][x] = min(d[y][x], d[yy][xx] + 1)
-    return max(((x, y) for y in range(h) for x in range(w)), key=lambda p: (d[p[1]][p[0]], -abs(p[0] - w / 2)))
-
-
-def blob_rows(alpha):
-    """For every texture row with an opaque run of 5 texels or more, the longest run (first, last) shrunk by one texel: [(row, first, last)]."""
-    w, h, rows = alpha
-    out = []
-    for y in range(h):
-        best, x = None, 0
-        while x < w:
-            if rows[y][x] >= 200:
-                x0 = x
-                while x < w and rows[y][x] >= 200:
-                    x += 1
-                if best is None or x - x0 > best[1] - best[0] + 1:
-                    best = (x0, x - 1)
-            else:
-                x += 1
-        if best and best[1] - best[0] >= 4:
-            out.append((y, best[0] + 1, best[1] - 1))
-    return out
-
-
-def component_of(head, mesh_index):
-    """(name, bone, 1, 0) of the extended component a facial-hair mesh belongs to."""
-    me = head.meshes[mesh_index]
-    return head.ext[(me[8] >> 16) & 0xff] if me[0] & 0x100 else ('higeDA', 'FC_jaw', 1, 0)
 
 
 class Surface:
@@ -527,38 +402,6 @@ def subdivide(verts, tris, levels):
     return verts, tris
 
 
-def tex_to_uv(alpha, flip, x, y):
-    w, h, _ = alpha
-    return (x + 0.5) / w, ((1 - (y + 0.5) / h) if flip else (y + 0.5) / h)
-
-
-def flat_uv(head, material):
-    """One texture coordinate that is opaque in the material's texture: the texel farthest from the transparent ones. An eyebrow texture is a thin arc, and
-    a point chosen from the mesh's own coordinates (their mean) fell beside it on some heads, which made every borrowed shape a ghost there."""
-    alpha = material_alpha(head, material)
-    if alpha is None:
-        tris = mesh_uv_triangles(head, material)
-        return (sum(sum(p[0] for p in t) / 3 for t in tris) / len(tris), sum(sum(p[1] for p in t) / 3 for t in tris) / len(tris))
-    x, y = interior_texel(alpha)
-    return tex_to_uv(alpha, texture_flip(head, material, alpha), x, y)
-
-
-def spread_uv(head, material):
-    """A function (p, q) in the unit square -> texture coordinate that stays inside the opaque blob of the material's texture (a beard texture is the
-    picture of one beard on an empty background): q picks one of the texture rows that have an opaque run, p a position along that run. A shape mapped
-    this way shows the beard texture's own colour and strands, with the shape's own geometry as its outline. None when the texture is unknown."""
-    alpha = material_alpha(head, material)
-    rows = blob_rows(alpha) if alpha else []
-    if len(rows) < 3:
-        return None
-    flip = texture_flip(head, material, alpha)
-
-    def uv(p, q):
-        r = rows[min(len(rows) - 1, int(max(0.0, min(1.0, q)) * (len(rows) - 1) + 0.5))]
-        return tex_to_uv(alpha, flip, r[1] + max(0.0, min(1.0, p)) * (r[2] - r[1]), r[0])
-    return uv
-
-
 def chin_front(head):
     """The height of the bottom of the chin's front (the lowest skin point on the middle line more than 45 mm forward): it differs by up to 17 mm between the heads
     (face 2 1.5729 m, face 6 1.5560 m), unlike the chin's underside at the neck (CHIN_Y), which the beards must not be anchored on."""
@@ -603,15 +446,13 @@ def uv_transfer(src, mesh, dy=0.0):
     return at
 
 
-def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, spread=False, keep_uv=False, w_in=None, add_tex=()):
+def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, w_in=None, add_tex=()):
     """Returns (wimdo, wismt) of `recipient` with facial-hair meshes added.
 
-    parts: dicts {D: donor head, mesh: its mesh index, comps: the components (name, bone, a, b) the draw belongs to, flat: one
-    texture coordinate}; the donor's vertices are added to the recipient and one mesh entry per component refers to them.
+    parts: dicts {D: donor head, mesh: its mesh index, comps: the components (name, bone, a, b) the draw belongs to}; the donor's vertices are added to the recipient and one mesh entry per component refers to them.
     aliases: (the recipient's own mesh index, comps): more mesh entries on the buffers and material the mesh already has.
-    The added draws use the recipient's material number `material` (its own beard material or its eyebrow material, which
-    take the hair colour), or the part's own 'material' entry. keep_uv keeps the donor's texture coordinates (the added material then
-    wears the donor's own texture); w_in is the recipient's wimdo with the materials that were added to it (add_donor_materials);
+    The added draws use the part's own 'material' entry (a material added to the recipient, which wears the donor's own texture; the
+    donor's texture coordinates stay), or the recipient's material number `material`. w_in is the recipient's wimdo with the materials that were added to it (add_donor_materials);
     add_tex lists the donor textures those materials use, as (donor head, texture index) in the order of their new indices.
     """
     R = recipient
@@ -671,8 +512,6 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
             names.append(comp[:2])
         return names.index(comp[:2])
 
-    brow_flat = None if keep_uv else flat_uv(R, material)
-    brow_spread = spread_uv(R, material) if spread and not keep_uv else None
     for P in parts:
         D, part = P['D'], P['mesh']
         bone_map, skin_d, wrap_d = donor_info(D)
@@ -864,7 +703,6 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
         local = {o: n for n, o in enumerate(used)}
         # the mustache's own texture coordinates (a corner of face 3's beard texture) fall on the transparent part of the
         # eyebrow texture it has to wear here, so it samples the middle of the eyebrow instead; the beard's work as they are
-        use_flat = P['flat'] and not keep_uv
         xs = [struct.unpack_from('<f', raw_verts[k], 0)[0] for k in used]
         ys = [struct.unpack_from('<f', raw_verts[k], 4)[0] for k in used]
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
@@ -880,18 +718,6 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
             if P.get('uv_const'):
                 assert vb['attrs'][2] == (5, 8)
                 struct.pack_into('<2f', v, 16, *P['uv_const'](struct.unpack_from('<3f', raw_verts[k], 0)))
-            elif P.get('spread_fn'):
-                assert vb['attrs'][2] == (5, 8)
-                x, y = struct.unpack_from('<2f', raw_verts[k], 0)
-                struct.pack_into('<2f', v, 16, *P['spread_fn']((x - x0) / max(1e-6, x1 - x0), (y - y0) / max(1e-6, y1 - y0)))
-            elif use_flat:
-                assert vb['attrs'][2] == (5, 8)
-                if brow_spread:
-                    x, y = struct.unpack_from('<2f', raw_verts[k], 0)
-                    uvv = brow_spread((x - x0) / max(1e-6, x1 - x0), (y - y0) / max(1e-6, y1 - y0))
-                else:
-                    uvv = brow_flat
-                struct.pack_into('<2f', v, 16, *uvv)
             verts += v
         aoff = place(b''.join(struct.pack('<HH', t, s) for t, s in vb['attrs']))
         vb_desc.append((place(verts), len(used), vb['stride'], aoff, len(vb['attrs']), 0))
@@ -1037,12 +863,6 @@ def transplant(recipient, parts, aliases, material, extra_z=0.0, levels=0, sprea
     return bytes(w), bytes(s)
 
 
-# The heads whose own beard texture looks right on the borrowed shapes (looked at in the creator on every face, 2026-11-25): the beard texture is spread over
-# the shape (spread_uv) and shows its stubble. On the others (fc121002, fc121003, fc131001) that spreading leaves speckles or nothing, because the opaque
-# part of their beard texture is a thin strip; they, and face 0 (which has no beard material), use the flat point of their eyebrow texture.
-TEXTURED = ('fc121001', 'fc131002', 'fc131003')
-
-
 # The shared style lists, in the order the creator's grids show them (item n of the Mustache or Beard grid is style n; item 0 is "none").
 # A style is the donor head's own draw of that kind.
 UPPER = ('fc121003', 'fc131001', 'fc131002', 'fc131003')    # the mustaches of faces 3 to 6
@@ -1050,7 +870,7 @@ LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003',
 # The NPC full beard's own texture is only the thin edge of a beard (2 percent opaque, semi-transparent): the body of that beard is painted into the NPC's face
 # texture. Its shape is used with the beard material of face 5 (20 percent opaque; its beard is about the same size, 142 x 91 mm against 139 x 80 mm), and every
 # vertex takes the texture coordinate of the nearest point of face 5's beard mesh (uv_transfer), so the strands run along the jaw and the edge fades out as it does
-# there. (One solid texel looked like a flat plate, and spreading the rows of the texture over the shape (spread_uv) came out as folded strips.)
+# there.
 FULL_BEARD = 'fc181030'
 FULL_BEARD_TEXTURE = 'fc131002'
 # the heads of the male faces 0 to 6
@@ -1094,23 +914,20 @@ def add_donor_materials(R, specs, host):
     return bytes(w), new_of, add_tex
 
 
-def host_material(head, which):
-    """The material the added draws of `head` use: its own beard material (which also takes the hair colour) or its eyebrow material."""
+def host_material(head):
+    """The material the added draws are copied from: the head's eyebrow material (whose shader takes the hair colour), or its beard material."""
     names = [n.lower() for n in head.material_names]
-    pick = [i for i, n in enumerate(names) if 'hige' in n] if which == 'hige' else []
-    pick = pick or [i for i, n in enumerate(names) if n.startswith('mayu')] or [i for i, n in enumerate(names) if 'hige' in n]   # face 6 has no eyebrow material
+    pick = [i for i, n in enumerate(names) if n.startswith('mayu')] or [i for i, n in enumerate(names) if 'hige' in n]   # face 6 has no eyebrow material
     if not pick:
         raise SystemExit('%s has neither a beard nor an eyebrow material' % head.name)
     return pick[0]
 
 
-def build_head(R, donors, material_choice, extra_z, levels=0):
+def build_head(R, donors, extra_z, levels=0):
     """(wimdo, wismt, report) of head R with every style of UPPER and LOWER as components higeU<n> / higeD<n>."""
     parts, aliases = [], []
     native = {k: [(i, c) for i, c, _ in R.facial_hair() if c[4] == k] for k in 'UD'}
-    if material_choice == 'auto':
-        material_choice = 'hige' if R.name in TEXTURED else 'mayu'
-    material = host_material(R, 'mayu' if material_choice == 'donor' else material_choice)
+    material = host_material(R)
     # a draw of the same kind is shared between its styles' components: the draws of one donor are added once per style
     for kind, lst in (('U', UPPER), ('D', LOWER)):
         for n, name in enumerate(lst, 1):
@@ -1128,27 +945,24 @@ def build_head(R, donors, material_choice, extra_z, levels=0):
                     # switch finds a component (faces 0 to 2 lack some)
                     if n == 1 and not native[kind]:
                         comps.append(('hige%sA' % kind, BONE[kind], 1, 0))
-                    parts.append(dict(D=D, mesh=mesh, comps=comps, flat=True))
-    if material_choice == 'donor':
-        # every added draw wears its donor's own material and texture: the recipient gets one new material per donor material (a copy of its eyebrow
-        # material with the donor's textures) and the donor's textures in its streaming tables
-        # (the NPC full beard wears the beard texture of another head instead: its own is nearly empty)
-        for P in parts:
-            P['spec'] = (P['D'], P['D'].meshes[P['mesh']][5])
-            if P['D'].name == FULL_BEARD:
-                T = donors[FULL_BEARD_TEXTURE]
-                src = next(i for i, c, _ in T.facial_hair() if c[4] == 'D')
-                P['spec'] = (T, T.meshes[src][5])
-                # the same height anchor on both heads (the tip of the chin), so the points of this shape land where the texture's own beard sits
-                P['uv_const'] = uv_transfer(T, src, chin_front(T) - chin_front(P['D']))
-        specs = list(dict.fromkeys(P['spec'] for P in parts))
-        w_in, new_of, add_tex = add_donor_materials(R, specs, material)
-        for P in parts:
-            P['material'] = new_of[(P['spec'][0].name, P['spec'][1])]
-        wimdo, wismt = transplant(R, parts, aliases, material, extra_z, levels, keep_uv=True, w_in=w_in, add_tex=add_tex)
-        return wimdo, wismt, '%d added draws, %d aliases, %d added materials, %d added textures' % (len(parts), len(aliases), len(specs), len(add_tex))
-    wimdo, wismt = transplant(R, parts, aliases, material, extra_z, levels, spread='hige' in R.material_names[material].lower() and material_choice == 'hige')
-    return wimdo, wismt, '%d added draws, %d aliases, material %s' % (len(parts), len(aliases), R.material_names[material])
+                    parts.append(dict(D=D, mesh=mesh, comps=comps))
+    # every added draw wears its donor's own material and texture: the recipient gets one new material per donor material (a copy of its eyebrow
+    # material with the donor's textures) and the donor's textures in its streaming tables
+    # (the NPC full beard wears the beard texture of another head instead: its own is nearly empty)
+    for P in parts:
+        P['spec'] = (P['D'], P['D'].meshes[P['mesh']][5])
+        if P['D'].name == FULL_BEARD:
+            T = donors[FULL_BEARD_TEXTURE]
+            src = next(i for i, c, _ in T.facial_hair() if c[4] == 'D')
+            P['spec'] = (T, T.meshes[src][5])
+            # the same height anchor on both heads (the tip of the chin), so the points of this shape land where the texture's own beard sits
+            P['uv_const'] = uv_transfer(T, src, chin_front(T) - chin_front(P['D']))
+    specs = list(dict.fromkeys(P['spec'] for P in parts))
+    w_in, new_of, add_tex = add_donor_materials(R, specs, material)
+    for P in parts:
+        P['material'] = new_of[(P['spec'][0].name, P['spec'][1])]
+    wimdo, wismt = transplant(R, parts, aliases, material, extra_z, levels, w_in=w_in, add_tex=add_tex)
+    return wimdo, wismt, '%d added draws, %d aliases, %d added materials, %d added textures' % (len(parts), len(aliases), len(specs), len(add_tex))
 
 
 def fit_manifest(name, wimdo_path, wismt_path):
@@ -1185,7 +999,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--romfs', required=True, help='extracted RomFS folder (index.json, romfs.bin)')
     ap.add_argument('--out', required=True, help='mod folder to write (gets romfs/chr/fc/... and facial-hair-styles.txt)')
-    ap.add_argument('--material', default='donor', choices=('donor', 'auto', 'hige', 'mayu'), help='material of the added draws: donor (default) = the donor draw\'s own material and texture, added to the head; auto = the beard material with its texture spread over the shape on the heads of TEXTURED and the flat point of the eyebrow material on the others; hige or mayu force one for every head')
     ap.add_argument('--extra-z', type=float, default=0.004, help='push every added vertex forward by this many metres (4 mm keeps the added shapes from sinking into the skin, which left holes in them)')
     ap.add_argument('--wrap', type=float, default=0.0012, help='lay every borrowed shape on the recipient\'s skin at the distance it lies from the donor\'s skin plus this many metres (0.0012 default); a negative value keeps the first way: shift every vertex along z by the difference of the two faces\' front depth plus --extra-z')
     ap.add_argument('--wrap-clear', type=float, default=0.0003, help='with --wrap: the least distance in metres from the skin that the middle of a triangle and of its edges keeps; vertices are lifted to keep it')
@@ -1225,7 +1038,7 @@ def main():
     out = os.path.join(args.out, 'romfs', 'chr', 'fc')
     os.makedirs(out, exist_ok=True)
     for name in args.heads.split(','):
-        wimdo, wismt, what = build_head(donors[name], donors, args.material, args.extra_z, args.subdivide)
+        wimdo, wismt, what = build_head(donors[name], donors, args.extra_z, args.subdivide)
         open(os.path.join(out, name + '.wimdo'), 'wb').write(wimdo)
         open(os.path.join(out, name + '.wismt'), 'wb').write(wismt)
         print('%s: %s, %d + %d bytes' % (name, what, len(wimdo), len(wismt)))
