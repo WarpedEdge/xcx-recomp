@@ -102,6 +102,7 @@ static int feature_on(void) {
 static struct { uint64_t key; uint8_t st[2]; } side[SIDE_MAX];
 static int side_n, side_read;
 
+#define SIDE_HEAD "xcx-facial-hair-sidecar 1"   // the first line of the file; the format is one line per record: key (hex), Mustache style, Beard style
 static const char *side_path(char *out, size_t cap) {
     const char *dir = rt_config()->profile;
     if (!dir || snprintf(out, cap, "%s/facial-hair.txt", dir) >= (int)cap) return NULL;
@@ -125,18 +126,24 @@ static void side_load(void) {
     if (!side_path(path, sizeof path)) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
+    char head[64];
     unsigned long long k; unsigned a, b;
-    while (side_n < SIDE_MAX && fscanf(f, "%llx %u %u", &k, &a, &b) == 3) { side[side_n].key = k; side[side_n].st[0] = (uint8_t)a; side[side_n].st[1] = (uint8_t)b; side_n++; }
+    if (!fgets(head, sizeof head, f) || strcmp(head, SIDE_HEAD "\n")) {   // a file of another version (or none) is not read: its lines could mean other styles
+        rt_log("avatar beard: %s has no \"%s\" first line, not read", path, SIDE_HEAD);
+        fclose(f);
+        return;
+    }
+    while (side_n < SIDE_MAX && fscanf(f, "%llx %u %u", &k, &a, &b) == 3) { side[side_n].key = k; side[side_n].st[0] = (uint8_t)(a > 8 ? 0 : a); side[side_n].st[1] = (uint8_t)(b > 8 ? 0 : b); side_n++; }
     fclose(f);
     rt_log("avatar beard: %d sidecar lines read from %s", side_n, path);
 }
 static void side_save(void) {
     char path[1100];
     if (!side_path(path, sizeof path)) return;
-    FILE *f = fopen(path, "w");
-    if (!f) return;
-    for (int i = 0; i < side_n; i++) fprintf(f, "%016llx %u %u\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1]);
-    fclose(f);
+    static char buf[SIDE_MAX * 32 + 64];   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
+    int n = snprintf(buf, sizeof buf, SIDE_HEAD "\n");
+    for (int i = 0; i < side_n; i++) n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1]);
+    if (!plat_file_write_atomic(path, buf, (size_t)n)) rt_log("avatar beard: cannot write %s", path);
 }
 static int side_find(uint64_t key) { side_load(); for (int i = 0; i < side_n; i++) if (side[i].key == key) return i; return -1; }
 static void side_put(uint64_t key, unsigned up, unsigned low) {
@@ -607,6 +614,7 @@ typedef struct { int face, upper, n; double v[5]; int dflt; } FitVals;   // dflt
 static FitVals fvals[FIT_VALS];
 static int fvals_n, fvals_read, fvals_dirty;
 static uint64_t fvals_changed_ns;
+#define FIT_HEAD "xcx-facial-hair-fit 1"   // the first line of the file; then one line per fitted style: face, U or D, style number, five values
 static const char *fit_path(char *out, size_t cap) {
     const char *dir = rt_config()->profile;
     if (!dir || snprintf(out, cap, "%s/facial-hair-fit.txt", dir) >= (int)cap) return NULL;
@@ -627,7 +635,15 @@ static void fvals_load(void) {
     char path[1100] = "";
     FILE *f = fit_path(path, sizeof path) ? fopen(path, "r") : NULL;
     int face, n; char u; double v[5];
+    char head[64];
+    if (f && (!fgets(head, sizeof head, f) || strcmp(head, FIT_HEAD "\n"))) {   // another version's file is not read
+        rt_log("avatar beard fit: %s has no \"%s\" first line, not read", path, FIT_HEAD);
+        fclose(f); f = NULL;
+    }
     while (f && fvals_n < FIT_VALS && fscanf(f, "%d %c %d %lf %lf %lf %lf %lf", &face, &u, &n, &v[0], &v[1], &v[2], &v[3], &v[4]) == 8) {
+        int bad = face < 0 || face > 6 || n < 1 || n > 8 || (u != 'U' && u != 'D');
+        for (int i = 0; i < 5; i++) { if (!isfinite(v[i])) bad = 1; else if (v[i] > 100.0) v[i] = 100.0; else if (v[i] < -100.0) v[i] = -100.0; }   // nan and inf are valid to %lf
+        if (bad) continue;
         fvals[fvals_n].face = face; fvals[fvals_n].upper = u == 'U'; fvals[fvals_n].n = n; memcpy(fvals[fvals_n].v, v, sizeof v); fvals[fvals_n].dflt = 0; fvals_n++;
     }
     if (f) fclose(f);
@@ -644,15 +660,15 @@ static void fvals_load(void) {
 static void fvals_save(void) {
     char path[1100];
     if (!fit_path(path, sizeof path)) return;
-    FILE *f = fopen(path, "w");
-    if (!f) return;
+    static char buf[FIT_VALS * 96 + 64];   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
+    int w = snprintf(buf, sizeof buf, FIT_HEAD "\n");
     for (int i = 0; i < fvals_n; i++) {
         const double *v = fvals[i].v;
         if (fvals[i].dflt) continue;   // the built-in values are not copied into the profile until the player changes them
         if (v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0 && v[4] == 0 && fit_default_for(fvals[i].face, fvals[i].upper, fvals[i].n) < 0) continue;
-        fprintf(f, "%d %c %d %.4f %.4f %.4f %.4f %.2f\n", fvals[i].face, fvals[i].upper ? 'U' : 'D', fvals[i].n, v[0], v[1], v[2], v[3], v[4]);
+        w += snprintf(buf + w, sizeof buf - (size_t)w, "%d %c %d %.4f %.4f %.4f %.4f %.2f\n", fvals[i].face, fvals[i].upper ? 'U' : 'D', fvals[i].n, v[0], v[1], v[2], v[3], v[4]);
     }
-    fclose(f);
+    if (!plat_file_write_atomic(path, buf, (size_t)w)) rt_log("avatar beard fit: cannot write %s", path);
     fvals_dirty = 0;
 }
 static FitVals *fit_slot(int face, int upper, int n, int create) {
