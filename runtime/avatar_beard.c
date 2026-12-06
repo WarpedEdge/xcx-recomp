@@ -361,11 +361,6 @@ static void ctl_body(Cpu *c) {
         static unsigned n;
         if (n++ < 40) {
             rt_log("avatar beard: facial-hair loop for controller %#llx (flags %#x, dirty %#x; the creator's is %#llx)", (unsigned long long)cur_ctl, LD32(cur_ctl + 0x2bc), LD32(cur_ctl + 0x2c0), (unsigned long long)styled_ctl);
-            if (b_ui)   // research: which word of the controller points at the creator's record (values only are compared, nothing is read through them)
-                for (uint64_t off = 0; off < 0x900; off += 8) {
-                    uint64_t v = LD64(cur_ctl + off);
-                    if (v >= b_ui + UI_RECORD - 0x20 && v < b_ui + UI_RECORD + 0x100) rt_log("avatar beard:   controller +%#llx points at the creator's record +%lld", (unsigned long long)off, (long long)(v - b_ui - UI_RECORD));
-                }
         }
     }
 }
@@ -425,8 +420,7 @@ static int holder_name_is_player(uint64_t holder) {   // -1: the holder is gone 
 static uint64_t find_holder(uint64_t ctl) {
     const RtGuestLayout *L = mem_layout();
     uint64_t lo[256], len[256]; int nr = 0;
-    committed_runs(L->heap.base, L->heap.size, lo, len, &nr, 256);
-    committed_runs(L->alias.base, L->alias.size, lo, len, &nr, 256);   // the models' objects sit in the alias region
+    committed_runs(L->alias.base, L->alias.size, lo, len, &nr, 256);   // the models' objects sit in the alias region (the heap held none in any run)
     for (int r = 0; r < nr; r++) {
         const uint64_t *q = (const uint64_t *)(uintptr_t)lo[r];
         uint64_t words = len[r] / 8;
