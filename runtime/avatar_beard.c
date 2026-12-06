@@ -99,10 +99,11 @@ static int feature_on(void) {
 // ---- sidecar: <profile>/facial-hair.txt, one line "<hash> <Mustache style> <Beard style>" per avatar record (the hash leaves out
 // the record's two on/off bits). Read once, written when a line changes.
 #define SIDE_MAX 512
-static struct { uint64_t key; uint8_t st[2]; } side[SIDE_MAX];
+static struct { uint64_t key; uint8_t st[2]; int8_t face; } side[SIDE_MAX];   // face: the creator's face (0 to 6) the record was written on, -1 for a line an older version wrote
 static int side_n, side_read;
 
-#define SIDE_HEAD "xcx-facial-hair-sidecar 1"   // the first line of the file; the format is one line per record: key (hex), Mustache style, Beard style
+#define SIDE_HEAD "xcx-facial-hair-sidecar 2"   // the first line of the file; the format is one line per record: key (hex), Mustache style, Beard style, face
+#define SIDE_HEAD_V1 "xcx-facial-hair-sidecar 1"   // the same without the face (still read: the face is added the next time the creator loads the record)
 static const char *side_path(char *out, size_t cap) {
     const char *dir = rt_config()->profile;
     if (!dir || snprintf(out, cap, "%s/facial-hair.txt", dir) >= (int)cap) return NULL;
@@ -128,33 +129,46 @@ static void side_load(void) {
     if (!f) return;
     char head[64];
     unsigned long long k; unsigned a, b;
-    if (!fgets(head, sizeof head, f) || strcmp(head, SIDE_HEAD "\n")) {   // a file of another version (or none) is not read: its lines could mean other styles
+    if (!fgets(head, sizeof head, f) || (strcmp(head, SIDE_HEAD "\n") && strcmp(head, SIDE_HEAD_V1 "\n"))) {   // a file of another version (or none) is not read: its lines could mean other styles
         rt_log("avatar beard: %s has no \"%s\" first line, not read", path, SIDE_HEAD);
         fclose(f);
         return;
     }
-    while (side_n < SIDE_MAX && fscanf(f, "%llx %u %u", &k, &a, &b) == 3) { side[side_n].key = k; side[side_n].st[0] = (uint8_t)(a > 8 ? 0 : a); side[side_n].st[1] = (uint8_t)(b > 8 ? 0 : b); side_n++; }
+    char line[128];
+    while (side_n < SIDE_MAX && fgets(line, sizeof line, f)) {
+        int fc = -1;
+        int got = sscanf(line, "%llx %u %u %d", &k, &a, &b, &fc);
+        if (got < 3) continue;
+        side[side_n].key = k; side[side_n].st[0] = (uint8_t)(a > 8 ? 0 : a); side[side_n].st[1] = (uint8_t)(b > 8 ? 0 : b);
+        side[side_n].face = (int8_t)(got == 4 && fc >= 0 && fc <= 6 ? fc : -1);
+        side_n++;
+    }
     fclose(f);
     rt_log("avatar beard: %d sidecar lines read from %s", side_n, path);
 }
 static void side_save(void) {
     char path[1100];
     if (!side_path(path, sizeof path)) return;
-    static char buf[SIDE_MAX * 32 + 64];   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
+    static char buf[SIDE_MAX * 40 + 64];   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
     int n = snprintf(buf, sizeof buf, SIDE_HEAD "\n");
-    for (int i = 0; i < side_n; i++) n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1]);
+    for (int i = 0; i < side_n; i++) n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u %d\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1], side[i].face);
     if (!plat_file_write_atomic(path, buf, (size_t)n)) rt_log("avatar beard: cannot write %s", path);
 }
 static int side_find(uint64_t key) { side_load(); for (int i = 0; i < side_n; i++) if (side[i].key == key) return i; return -1; }
-static void side_put(uint64_t key, unsigned up, unsigned low) {
+// face: the creator's face (0 to 6) of the avatar the record belongs to. The field has no other way to tell which head the player's model wears (the
+// game's own record of the player is only known by its hash), so the line keeps it for the fit of the player's facial hair there.
+static void side_put(uint64_t key, unsigned up, unsigned low, unsigned face) {
     int i = side_find(key);
+    int8_t fc = (int8_t)(face <= 6 ? face : -1);
     if (i < 0) {
         if (!up && !low) return;   // nothing to remember
         if (side_n == SIDE_MAX) { memmove(side, side + 1, sizeof side[0] * (SIDE_MAX - 1)); side_n--; }
         i = side_n++;
         side[i].key = key;
-    } else if (side[i].st[0] == up && side[i].st[1] == low) return;
+        side[i].face = -1;
+    } else if (side[i].st[0] == up && side[i].st[1] == low && (side[i].face == fc || fc < 0)) return;
     side[i].st[0] = (uint8_t)up; side[i].st[1] = (uint8_t)low;
+    if (fc >= 0) side[i].face = fc;
     side_save();
     if (verbose()) rt_log("avatar beard: sidecar %016llx -> Mustache %u, Beard %u (%d lines)", (unsigned long long)key, up, low, side_n);
 }
@@ -246,7 +260,7 @@ void avatar_beard_pick(uint64_t ui, int upper, uint32_t index) {
     last_kind = upper ? AVATAR_BEARD_KIND_MUSTACHE : AVATAR_BEARD_KIND_BEARD;
     rt_log("avatar beard: %s item %u picked", upper ? "Mustache" : "Beard", st[i]);
     uint64_t key = record_key(ui + UI_RECORD);
-    side_put(key, st[0], st[1]);
+    side_put(key, st[0], st[1], face_of(ui));
     note_mine(key);
     last_key = key;
 }
@@ -281,9 +295,10 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     int keep = fresh && !preset && k < 0 && have_rec;
     if (fresh) {
         for (int i = 0; i < 2; i++) st[i] = k >= 0 ? side[k].st[i] : (keep ? st[i] : 0);
-        if (keep) { side_put(key, st[0], st[1]); if (st[0] || st[1]) note_mine(key); }
+        if (keep) { side_put(key, st[0], st[1], face_of(ui)); if (st[0] || st[1]) note_mine(key); }
         if (verbose() || k >= 0) rt_log("avatar beard: a record %016llx was loaded (%d bytes differ): sidecar %s, Mustache %u, Beard %u", (unsigned long long)key, diff, k >= 0 ? "has it" : "does not know it", st[0], st[1]);
     }
+    if (k >= 0 && side[k].face != (int8_t)face_of(ui) && !hov_now) { side[k].face = (int8_t)face_of(ui); side_save(); }   // a line an older version wrote learns its face when the creator loads the record again
     memcpy(last_rec, cur, sizeof cur);
     have_rec = 1;
     last_key = key;
@@ -297,7 +312,7 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
         if (!hovering) ST32(ui + (i ? UI_BEARD : UI_MUSTACHE), st[i]);
     }
     // a record that was only loaded (not edited here) must not overwrite what the sidecar knows about it
-    if (!hovering && !fresh) { side_put(key, st[0], st[1]); if (st[0] || st[1]) note_mine(key); }
+    if (!hovering && !fresh) { side_put(key, st[0], st[1], face_of(ui)); if (st[0] || st[1]) note_mine(key); }
     if (verbose()) rt_log("avatar beard: loaded record %016llx flags %#x (the creator's own record: %d), fresh %d, hovering %d -> Mustache %u, Beard %u", (unsigned long long)key, flags, rec == ui + UI_RECORD, fresh, hovering, st[0], st[1]);
 }
 
@@ -324,12 +339,13 @@ static int gname(uint64_t entry, char *out, size_t cap) {
 #define GD_PLAYER_RECORD 0xf8u
 static uint32_t fst[2];                  // the picks of the player's avatar in the field: [0] Mustache, [1] Beard
 static int fst_valid;                    // the sidecar knows the player's record
+static int fst_face = -1;                // the face (0 to 6) the sidecar line was written on, -1 when the line is from an older version
 static unsigned fst_tick = ~0u;
 static void field_styles(void) {         // read again at most twice a second: a loop of the controller asks many times
     unsigned now = (unsigned)frame_step_ticks();
     if (fst_tick != ~0u && now - fst_tick < 30) return;
     fst_tick = now;
-    fst_valid = 0; fst[0] = fst[1] = 0;
+    fst_valid = 0; fst[0] = fst[1] = 0; fst_face = -1;
     uint64_t gd = LD64(GAMEDATA_PTR);
     if (!gd) return;
     uint64_t key = record_key(gd + GD_PLAYER_RECORD);
@@ -340,10 +356,11 @@ static void field_styles(void) {         // read again at most twice a second: a
         rt_log("avatar beard: the player's record in the game data is %016llx (name %.8s): %s", (unsigned long long)key, (const char *)(uintptr_t)(gd + GD_PLAYER_RECORD), i >= 0 ? "the sidecar has picks for it" : "no picks in the sidecar");
     }
     if (i < 0) return;
-    fst[0] = side[i].st[0]; fst[1] = side[i].st[1];
+    fst[0] = side[i].st[0]; fst[1] = side[i].st[1]; fst_face = side[i].face;
     fst_valid = 1;
 }
 static int cur_field;          // the model being built is the player's avatar in the field (set by the component hook)
+static void field_fit_publish(uint64_t ctl);   // the player's model was seen with these picks: the fit puts the player's Modify values on it (below)
 
 static uint64_t cur_ctl;       // the controller whose loop is running
 static uint64_t styled_ctl;    // the controller that shows picked styles (the creator's avatar), refreshed by the UI update
@@ -406,6 +423,17 @@ static int heap_readable(uint64_t a, uint64_t n) {
     uint64_t end;
     int st = plat_mem_state(a, a + n, &end);
     return (st == PLAT_PROT_RW || st == PLAT_PROT_READ) && end >= a + n;
+}
+// The range is committed and readable throughout: its pages may differ in protection (the page write tracking leaves some read-only), so it is walked state by state.
+static int span_readable(uint64_t a, uint64_t n) {
+    while (n) {
+        uint64_t end;
+        int st = plat_mem_state(a, a + n, &end);
+        if ((st != PLAT_PROT_RW && st != PLAT_PROT_READ) || end <= a) return 0;
+        if (end >= a + n) return 1;
+        n -= end - a; a = end;
+    }
+    return 1;
 }
 static void committed_runs(uint64_t base, uint64_t size, uint64_t *lo, uint64_t *len, int *nr, int max);
 static int holder_name_is_player(uint64_t holder) {   // -1: the holder is gone or not a holder, 0: another model, 1: the player's
@@ -585,7 +613,7 @@ static void component_body(Cpu *c) {
         uint64_t d = LD64(F), n = d ? LD32(d + 0x74) : 0;
         int numbered = 0;
         for (uint32_t i = 0; i < n && i < 256 && !numbered; i++) { uint64_t np = LD64(arr + (uint64_t)i * 0xb0); numbered = np && hige_numbered(np); }
-        if (numbered && cur_ctl && model_is_players(cur_ctl)) { field_styles(); cur_field = fst_valid; }
+        if (numbered && cur_ctl && model_is_players(cur_ctl)) { field_styles(); cur_field = fst_valid; if (cur_field) field_fit_publish(cur_ctl); }
     }
     int styled;
     int want = wanted(text, &styled);
@@ -644,6 +672,7 @@ static FitMesh fmesh[FIT_MESHES];
 static FitInst finst[FIT_MESHES];
 static int fmesh_n, fit_read;
 static const char *const head_names[7] = {"fc111002", "fc121001", "fc121002", "fc121003", "fc131001", "fc131002", "fc131003"};
+static volatile unsigned fit_scans;   // the streams were found afresh this many times (a scan that found them)
 static volatile int fit_state[7];   // per face: 0 not looked for, 1 scanning, 2 found (finst filled), 3 not found
 static uint64_t fit_fail_ns[7], fit_scanned;   // when a look for the stream failed; the bytes the last scan went through
 static void shot_request(void);
@@ -716,7 +745,7 @@ static void committed_runs(uint64_t base, uint64_t size, uint64_t *lo, uint64_t 
 static uint64_t scan_lo[512], scan_len[512];
 static int scan_nr;
 static int range_readable(uint64_t a, uint64_t n) {
-    for (int r = 0; r < scan_nr; r++) if (a >= scan_lo[r] && a + n <= scan_lo[r] + scan_len[r]) return 1;
+    for (int r = 0; r < scan_nr; r++) if (a >= scan_lo[r] && a + n <= scan_lo[r] + scan_len[r]) return span_readable(a, n);   // still committed now, too
     return 0;
 }
 static int scan_for(const uint8_t *key, size_t klen, uint64_t *hits, int maxh) {
@@ -729,12 +758,19 @@ static int scan_for(const uint8_t *key, size_t klen, uint64_t *hits, int maxh) {
     uint64_t k0; memcpy(&k0, key, 8);
     fit_scanned = 0;
     for (int r = 0; r < nr; r++) fit_scanned += len[r];
+    // The game keeps committing and freeing heap while this runs (a loading screen most of all), and a read of a page that was freed after the runs were listed is a fault on
+    // this thread. So the run is read in chunks and each chunk is checked against the memory state right before it is read, which leaves a window of microseconds.
+    const uint64_t CH = 1ull << 20;
     for (int r = 0; r < nr && nh < maxh; r++) {
-        const uint8_t *p = (const uint8_t *)(uintptr_t)lo[r];
-        uint64_t words = len[r] / 4;
-        for (uint64_t i = 0; i + 4 < words && nh < maxh; i++) {
-            uint64_t v; memcpy(&v, p + i * 4, 8);
-            if (v == k0 && !memcmp(p + i * 4, key, klen)) hits[nh++] = (uint64_t)(uintptr_t)(p + i * 4);
+        for (uint64_t off = 0; off < len[r] && nh < maxh; off += CH) {
+            uint64_t n = len[r] - off < CH + 16 ? len[r] - off : CH + 16;   // a little past the chunk, so that a key across the boundary is seen
+            if (n < klen || !span_readable(lo[r] + off, n)) continue;
+            const uint8_t *p = (const uint8_t *)(uintptr_t)(lo[r] + off);
+            uint64_t words = (n < CH ? n : CH) / 4;
+            for (uint64_t i = 0; i < words && i * 4 + klen <= n && nh < maxh; i++) {
+                uint64_t v; memcpy(&v, p + i * 4, 8);
+                if (v == k0 && !memcmp(p + i * 4, key, klen)) hits[nh++] = (uint64_t)(uintptr_t)(p + i * 4);
+            }
         }
     }
     return nh;
@@ -792,7 +828,21 @@ static void fit_scan_fn(void *arg) {
     for (int h = 0; h < nh && found < FIT_INST; h++) {
         uint64_t S = hits[h] - 12 - m0->voff - (uint64_t)m0->first * m0->stride;
         int ok = 0;
-        for (int i = 0; i < fmesh_n; i++) if (fmesh[i].face == face) ok += fit_mesh_here(S, &fmesh[i], 0);
+        for (int i = 0; i < fmesh_n; i++) if (fmesh[i].face == face) {
+            int here = fit_mesh_here(S, &fmesh[i], 0);
+            ok += here;
+            if (!here && verbose() && h == 0) {   // which mesh differs, and where (test aid)
+                const FitMesh *m = &fmesh[i];
+                uint64_t a = S + m->voff + (uint64_t)m->first * m->stride, b = S + m->voff + (uint64_t)m->last * m->stride + m->stride;
+                int rd = b > a && range_readable(a, b - a);
+                char d[160] = ""; int dn = 0;
+                for (int w = 0; rd && w < 2 && dn < 120; w++) {
+                    const uint8_t *v = (const uint8_t *)(uintptr_t)(S + m->voff + (uint64_t)(w ? m->last : m->first) * m->stride), *sg = w ? m->sigl : m->sigf;
+                    for (uint32_t k = 0; k < m->stride && dn < 120; k++) if (v[k] != sg[k]) dn += snprintf(d + dn, sizeof d - (size_t)dn, " %c%u", w ? 'L' : 'F', k);
+                }
+                rt_log("avatar beard fit:   mesh %c%d of face %d does not match: readable %d, differing bytes:%s", m->upper ? 'U' : 'D', m->n, face, rd, d);
+            }
+        }
         rt_log("avatar beard fit: face %d: vertex stream at %#llx (%d of %d style meshes match there)", face, (unsigned long long)S, ok, total);
         if (ok != total) continue;
         for (int i = 0; i < fmesh_n; i++) {
@@ -806,6 +856,7 @@ static void fit_scan_fn(void *arg) {
     rt_log("avatar beard fit: face %d: %d stream copies found, %d candidates in %llu MiB, %llu ms", face, found, nh, (unsigned long long)(fit_scanned >> 20), (unsigned long long)((now_ns() - t0) / 1000000));
     if (!found) fit_fail_ns[face] = now_ns();
     fit_dirty = 1;
+    if (found) fit_scans++;
     fit_scan_done(face, found ? 2 : 3);
 }
 
@@ -1011,6 +1062,83 @@ static void fit_tick(void) {
         else fit_apply_all(f);
     }
     if (fvals_dirty && now_ns() - fvals_changed_ns > 1000000000ull) fvals_save();
+}
+
+// ---- the fit in the field
+// The creator moves the vertices of the picked style in the head's vertex stream (above). The player's own model in the field wears the same style on the same head file, so
+// its copy of the stream gets the same values: the component hook (which knows the model is the player's and what the sidecar says it wears) publishes the face and the
+// picks, and a per-frame call (avatar_beard_field_update, from rt_frame_presented) finds the stream, puts the fit of the picked styles on it, and does it again after the
+// model was built anew (a zone change, a Skell, a loading screen) or the stream moved. The values are the creator's (facial-hair-fit.txt, per face, kind and style): what the
+// player sees in the creator for this avatar is what the field wears, and they are read from the file again by every start.
+static volatile int ff_face = -1;            // the face of the player's model (from the sidecar line), -1 until the component hook saw it
+static volatile uint32_t ff_pick[2];         // its picks: [0] Mustache, [1] Beard
+static volatile unsigned ff_gen = 1;         // counts the times the picks, the face or the model changed
+static uint64_t ff_ctl;                      // the controller the last request came from
+static unsigned ff_applied_gen, ff_applied_scan;
+static unsigned ff_check_tick;
+static void field_fit_publish(uint64_t ctl) {
+    int face = fst_face;
+    if (face < 0 || face > 6) {
+        static int logged;
+        if (verbose() && !logged++) rt_log("avatar beard fit: the sidecar line of the player has no face (written by an older version): the field keeps the built-in fit until the creator loads the record again");
+        ff_face = -1;
+        return;
+    }
+    if (ctl != ff_ctl || face != ff_face || fst[0] != ff_pick[0] || fst[1] != ff_pick[1]) {
+        ff_ctl = ctl; ff_pick[0] = fst[0]; ff_pick[1] = fst[1]; ff_face = face;
+        ff_gen++;
+        if (verbose()) rt_log("avatar beard fit: the player's model %#llx: face %d, Mustache %u, Beard %u (request %u)", (unsigned long long)ctl, face, fst[0], fst[1], ff_gen);
+    }
+}
+// Whether the copy of the stream at S still holds the mesh: its range is committed now, and the bytes that an edit leaves alone are the file's.
+static int copy_alive(uint64_t S, const FitMesh *m) {
+    uint64_t a = S + m->voff + (uint64_t)m->first * m->stride, b = S + m->voff + (uint64_t)m->last * m->stride + m->stride;
+    if (b <= a || !span_readable(a, b - a)) return 0;
+    return fit_same_vertex(S, m, m->first, m->sigf, 0) && fit_same_vertex(S, m, m->last, m->sigl, 0);
+}
+// Drops the copies that went away (a model that was freed); 0 when some mesh of the face has none left.
+static int field_copies(int face) {
+    int ok = 1;
+    for (int i = 0; i < fmesh_n; i++) {
+        if (fmesh[i].face != face) continue;
+        FitInst *in = &finst[i];
+        int k = 0;
+        for (int j = 0; j < in->n; j++) if (copy_alive(in->base[j], &fmesh[i])) in->base[k++] = in->base[j];
+        in->n = k;
+        if (!k) ok = 0;
+    }
+    return ok;
+}
+void avatar_beard_field_update(void) {
+    int face = ff_face;
+    if (face < 0 || face > 6) return;
+    static unsigned n; n++;
+    if (n % 20) return;   // a few times a second
+    if (!feature_on() || creator_shown() || scan_busy) return;
+    if (TEST_HOOKS_ON() && test_key("XCX_BEARD_FIELDFIT_OFF")) return;   // a control for the pictures: the field keeps the file's placement
+    fit_read_manifest();
+    if (!fmesh_n) return;
+    fvals_load();
+    int state = fit_state[face];
+    if (state == 3 && now_ns() - fit_fail_ns[face] > 3000000000ull) { fit_state[face] = state = 0; }   // the head may not have been loaded yet: look again
+    if (state == 2) {
+        if (!field_copies(face)) {   // the stream moved or went away: look for it again
+            if (verbose()) rt_log("avatar beard fit: the vertex stream of face %d is gone from where it was, looking again", face);
+            fit_state[face] = state = 0;
+        }
+    }
+    if (state == 0) { fit_locate(face); return; }
+    if (state != 2) return;
+    if (ff_applied_gen == ff_gen && ff_applied_scan == fit_scans) return;
+    ff_applied_gen = ff_gen; ff_applied_scan = fit_scans;
+    for (int i = 0; i < 2; i++) {
+        uint32_t sn = ff_pick[i];
+        if (!sn) continue;
+        fit_apply_style(face, i == 0, (int)sn);
+        FitVals *fv = fit_slot(face, i == 0, (int)sn, 0);
+        if (fv) rt_log("avatar beard fit: the player's %s %u (face %d) put on the stream: scale %.3f, x %.1f, y %.1f, z %.1f cm, tilt %.0f deg", i == 0 ? "Mustache" : "Beard", sn, face, 1.0 + fv->v[0], fv->v[1] * 100, fv->v[2] * 100, fv->v[3] * 100, fv->v[4]);
+        else rt_log("avatar beard fit: the player's %s %u (face %d) put on the stream: no values, the file's own placement", i == 0 ? "Mustache" : "Beard", sn, face);
+    }
 }
 
 // ---- the UI update

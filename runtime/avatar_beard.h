@@ -62,3 +62,6 @@ int avatar_beard_fit_ready(void);                     // the head's vertex strea
 
 // The skin object the palette builder serves belongs to the player's own model in the field (on foot or in a cockpit). *female: 1 a female head, 0 a male one, -1 not known.
 int avatar_beard_player_skin(uint64_t skin, int *female);
+// Once per presented frame (runtime/boot.c rt_frame_presented): the fit of the player's own facial hair in the field. The component hook publishes the player's model and
+// its picks; this finds the head's vertex stream and puts the creator's fit values (facial-hair-fit.txt) on the picked styles, and again after the model was built anew.
+void avatar_beard_field_update(void);
