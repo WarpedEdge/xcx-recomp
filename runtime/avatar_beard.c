@@ -43,8 +43,8 @@ static char manifest_path[1100];   // the mod's facial-hair-styles.txt (the styl
 static unsigned cfg_at;       // last probe, in UI updates
 
 // XCX_BEARD_PERF=1: the time the hooks take (calls and microseconds per hook), logged every 10 seconds; nothing is measured without it.
-enum { PF_COMPONENT, PF_CTL, PF_TICK, PF_HOLDER, PF_COUNT };
-static uint64_t pf_ns[PF_COUNT], pf_calls[PF_COUNT], pf_last;
+enum { PF_COMPONENT, PF_CTL, PF_TICK, PF_HOLDER, PF_SKIN, PF_COUNT };
+static uint64_t pf_ns[PF_COUNT], pf_calls[PF_COUNT], pf_last, pf_queries, pf_q_list, pf_q_key, pf_refresh;   // pf_queries: memory state queries (a system call each on Windows)
 static int bperf_on(void) { static int v = -1; if (v < 0) v = test_key("XCX_BEARD_PERF") != NULL; return v; }
 static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static uint64_t bperf_begin(void) { return bperf_on() ? now_ns() : 0; }
@@ -54,9 +54,11 @@ static void bperf_end(int which, uint64_t t0) {
     pf_ns[which] += t - t0; pf_calls[which]++;
     if (!pf_last) pf_last = t;
     if (t - pf_last > 10000000000ull) {
-        rt_log("avatar beard perf (10 s): component %llu calls %llu us, loop %llu calls %llu us, ui update %llu calls %llu us, holder search %llu calls %llu us",
+        rt_log("avatar beard perf (10 s): component %llu calls %llu us, loop %llu calls %llu us, ui update %llu calls %llu us, holder search %llu calls %llu us, skin question %llu calls %llu us, %llu memory queries (%llu for %llu skin lists, %llu for bone table keys)",
                (unsigned long long)pf_calls[PF_COMPONENT], (unsigned long long)(pf_ns[PF_COMPONENT] / 1000), (unsigned long long)pf_calls[PF_CTL], (unsigned long long)(pf_ns[PF_CTL] / 1000),
-               (unsigned long long)pf_calls[PF_TICK], (unsigned long long)(pf_ns[PF_TICK] / 1000), (unsigned long long)pf_calls[PF_HOLDER], (unsigned long long)(pf_ns[PF_HOLDER] / 1000));
+               (unsigned long long)pf_calls[PF_TICK], (unsigned long long)(pf_ns[PF_TICK] / 1000), (unsigned long long)pf_calls[PF_HOLDER], (unsigned long long)(pf_ns[PF_HOLDER] / 1000),
+               (unsigned long long)pf_calls[PF_SKIN], (unsigned long long)(pf_ns[PF_SKIN] / 1000), (unsigned long long)pf_queries, (unsigned long long)pf_q_list, (unsigned long long)pf_refresh, (unsigned long long)pf_q_key);
+        pf_queries = pf_q_list = pf_q_key = pf_refresh = 0;
         memset(pf_ns, 0, sizeof pf_ns); memset(pf_calls, 0, sizeof pf_calls); pf_last = t;
     }
 }
@@ -421,6 +423,7 @@ static float f32_at(uint64_t a) { uint32_t b = LD32(a); float v; memcpy(&v, &b, 
 #define HOLDER_TAG 0x0000010100000008ull
 static int heap_readable(uint64_t a, uint64_t n) {
     uint64_t end;
+    pf_queries++;
     int st = plat_mem_state(a, a + n, &end);
     return (st == PLAT_PROT_RW || st == PLAT_PROT_READ) && end >= a + n;
 }
@@ -506,23 +509,33 @@ static int model_is_players_body(uint64_t ctl) {   // the model whose controller
 static int model_is_players(uint64_t ctl);
 #define RING_N 16
 #define CTL_PARTS 0x190
-static struct { uint64_t ctl; unsigned tick, try_tick; int kind; } ring[RING_N];   // kind: 1 the player's own model, else not (asked again every 6 ticks while an avatar's controller is not)
+#define CTL_SKINS 56   // 7 parts of 8 slots
+// kind: 1 the player's own model, else not (asked again every 6 ticks while an avatar's controller is not). skins: the skin objects the controller's parts hold, read
+// from memory at skins_tick and then compared as plain numbers, so asking whether a skin is a controller's costs no memory query (on Windows each query is a system call).
+static struct { uint64_t ctl; unsigned tick, try_tick, skins_tick; int kind, n_skins; uint64_t skins[CTL_SKINS]; } ring[RING_N];
+static volatile int ring_lock;   // the ring is noted by the game's thread and asked by the palette builder's thread; nothing under the lock reads guest memory
+#define RING_LOCK() while (__atomic_exchange_n(&ring_lock, 1, __ATOMIC_ACQUIRE)) {}
+#define RING_UNLOCK() __atomic_store_n(&ring_lock, 0, __ATOMIC_RELEASE)
 static uint64_t player_keys[32];   // bone table hashes of hair skins of the player's own model
 static int n_player_keys;
 static int ctl_is_avatar(uint64_t ctl) { uint32_t f = LD32(ctl + 0x2bc) & 0x1c; return f == 0xc || f == 0x14; }
 static void ring_note(uint64_t ctl) {   // the model controller's loop
     unsigned now = (unsigned)frame_step_ticks();
     int at = -1, old = 0;
+    RING_LOCK();
     for (int i = 0; i < RING_N; i++) {
         if (ring[i].ctl == ctl) { at = i; break; }
         if ((int)(ring[i].tick - ring[old].tick) < 0) old = i;
     }
     if (at < 0) { at = old; ring[at].ctl = ctl; ring[at].kind = 0; ring[at].try_tick = 0; }
     ring[at].tick = now;
+    ring[at].skins_tick = now - 1000;   // the loop built or rebuilt the model: its skins are read again at the next question
+    RING_UNLOCK();
 }
 static int ptr_ok(uint64_t v, uint64_t n) { return v > 0x100000ull && v < (1ull << 40) && !(v & 7) && heap_readable(v, n); }
-static int ctl_holds_skin(uint64_t ctl, uint64_t skin) {
-    if (!ptr_ok(ctl, 0x300)) return 0;
+static int ctl_skins(uint64_t ctl, uint64_t *out) {   // the skin objects of the controller's parts; only an avatar's model can be the player's, so no other model is read
+    int n = 0;
+    if (!ptr_ok(ctl, 0x300) || !ctl_is_avatar(ctl)) return 0;
     for (int k = 0; k < 7; k++) {
         uint64_t part = LD64(ctl + CTL_PARTS + 0x10ull * k);
         if (!ptr_ok(part, 0xb8)) continue;
@@ -530,18 +543,45 @@ static int ctl_holds_skin(uint64_t ctl, uint64_t skin) {
             uint64_t slot = part + 0xb0 + 0x180ull * j;
             if (!ptr_ok(slot, 8)) break;
             uint64_t unit = LD64(slot);
-            if (ptr_ok(unit, 0x3e8) && LD64(unit + 0x3e0) == skin) return 1;
+            if (ptr_ok(unit, 0x3e8) && n < CTL_SKINS) { uint64_t sk = LD64(unit + 0x3e0); if (sk) out[n++] = sk; }
         }
     }
-    return 0;
+    return n;
+}
+// Reads the skins again of the controllers whose list is old: a model that was built a moment ago every 6 ticks (its parts come one after the other), the others every
+// second. At most two controllers per call, so a crowd of models does not make one frame pay for all of them.
+static void ring_refresh(unsigned now) {
+    int budget = 2;
+    for (int i = 0; i < RING_N && budget > 0; i++) {
+        uint64_t ctl, skins[CTL_SKINS];
+        unsigned age_loop, age_list;
+        RING_LOCK();
+        ctl = ring[i].ctl; age_loop = now - ring[i].tick; age_list = now - ring[i].skins_tick;
+        RING_UNLOCK();
+        if (!ctl || age_list < (age_loop < 120 ? 6u : 60u)) continue;
+        budget--;
+        uint64_t q0 = pf_queries;
+        int n = ctl_skins(ctl, skins);
+        pf_q_list += pf_queries - q0; pf_refresh++;
+        RING_LOCK();
+        if (ring[i].ctl == ctl) { memcpy(ring[i].skins, skins, sizeof(uint64_t) * (size_t)n); ring[i].n_skins = n; ring[i].skins_tick = now; }
+        RING_UNLOCK();
+    }
 }
 static uint64_t skin_key(uint64_t skin) {   // FNV-1a over the bone table's elements; 0 when the table cannot be read
     uint64_t tbl = ptr_ok(skin, 0x138) ? LD64(skin + 0x130) : 0, h = 1469598103934665603ull;
     if (!tbl) return 0;
     int n = 0;
+    uint64_t ok_end = 0;   // the table is checked by the run of readable memory it lies in, not element by element
     for (int k = 0; k < 80; k++) {
         uint64_t el = tbl + 0xb8ull * (uint64_t)k;
-        if (!heap_readable(el, 0xb8)) return 0;
+        if (el + 0xb8 > ok_end) {
+            uint64_t end;
+            pf_queries++;
+            int st = plat_mem_state(el, el + 0xb8, &end);
+            if ((st != PLAT_PROT_RW && st != PLAT_PROT_READ) || end < el + 0xb8) return 0;
+            ok_end = end;
+        }
         uint32_t off = LD32(el);
         if (!off || off > 0x8000) break;
         for (int i = 0; i < 0xb8; i += 8) h = (h ^ LD64(el + (uint64_t)i)) * 1099511628211ull;
@@ -549,29 +589,48 @@ static uint64_t skin_key(uint64_t skin) {   // FNV-1a over the bone table's elem
     }
     return n ? h : 0;
 }
+static uint64_t skin_key_cached(uint64_t skin) {   // skin_key reads every element of the bone table with a memory query each: kept per skin for ten seconds
+    static struct { uint64_t skin, key; unsigned tick; } kc[256];
+    unsigned now = (unsigned)frame_step_ticks();
+    unsigned slot = (unsigned)(((skin >> 4) * 0x9E3779B1u) >> 24) & 255;
+    if (kc[slot].skin == skin && kc[slot].tick && now - kc[slot].tick < 600) return kc[slot].key;
+    uint64_t q0 = pf_queries;
+    uint64_t k = skin_key(skin);
+    pf_q_key += pf_queries - q0;
+    kc[slot].skin = skin; kc[slot].key = k; kc[slot].tick = now | 1u;
+    return k;
+}
 static int key_known(uint64_t key) { for (int i = 0; i < n_player_keys; i++) if (player_keys[i] == key) return 1; return 0; }
 static int player_skin_body(uint64_t skin, int *female) {
+    ring_refresh((unsigned)frame_step_ticks());
     for (int i = 0; i < RING_N; i++) {
-        uint64_t ctl = ring[i].ctl;
-        if (!ctl || !ctl_holds_skin(ctl, skin)) continue;
+        uint64_t ctl;
+        int held = 0;
+        RING_LOCK();
+        ctl = ring[i].ctl;
+        for (int k = 0; ctl && k < ring[i].n_skins; k++) if (ring[i].skins[k] == skin) { held = 1; break; }
+        RING_UNLOCK();
+        if (!held) continue;
         *female = (LD32(ctl + 0x2bc) & 0x10) ? 1 : (LD32(ctl + 0x2bc) & 0x8) ? 0 : -1;
         if (ring[i].kind != 1 && ctl_is_avatar(ctl) && (unsigned)frame_step_ticks() - ring[i].try_tick >= 6) {   // the holder record may be made a moment after the controller's first loop
             ring[i].try_tick = (unsigned)frame_step_ticks();
             ring[i].kind = model_is_players(ctl) ? 1 : 0;
         }
         if (ring[i].kind == 1) {
-            uint64_t key = skin_key(skin);
+            uint64_t key = skin_key_cached(skin);
             if (key && !key_known(key) && n_player_keys < 32) player_keys[n_player_keys++] = key;
             return 1;
         }
         if (!ctl_is_avatar(ctl)) return 0;
-        uint64_t key = skin_key(skin);
+        uint64_t key = skin_key_cached(skin);
         return key && key_known(key);   // a copy of the avatar built for a cutscene
     }
     return 0;
 }
 // The skin object the palette builder serves belongs to the player's own model (on foot, in a cockpit, or its copy in a cutscene). *female: 1 a female model, 0 a male one, -1 not known.
-int avatar_beard_player_skin(uint64_t skin, int *female) {   // one answer per skin for a tenth of a second (a yes for a second): the palette builder asks for every bone of every model
+static int player_skin_timed(uint64_t skin, int *female);
+int avatar_beard_player_skin(uint64_t skin, int *female) { uint64_t t0 = bperf_begin(); int r = player_skin_timed(skin, female); bperf_end(PF_SKIN, t0); return r; }
+static int player_skin_timed(uint64_t skin, int *female) {   // one answer per skin for a tenth of a second (a yes for a second): the palette builder asks for every bone of every model
     static struct { uint64_t skin; unsigned tick; int res, female; } memo[1024];
     unsigned now = (unsigned)frame_step_ticks();
     unsigned slot = (unsigned)(((skin >> 4) * 0x9E3779B1u) >> 22) & 1023;
@@ -591,9 +650,6 @@ static int model_is_players(uint64_t ctl) {
 static void component_body(Cpu *c);
 void avatar_beard_component(Cpu *c) { uint64_t t0 = bperf_begin(); component_body(c); bperf_end(PF_COMPONENT, t0); }
 static void component_body(Cpu *c) {
-    static const char *mode;   // called for every component the game builds: the key is read once
-    static int mode_read;
-    if (!mode_read) { mode = getenv("XCX_BEARD_COMPONENTS"); mode_read = 1; }
     uint64_t F = c->x[0];
     uint32_t index = (uint32_t)c->x[1];
     if (index > 255) return;
@@ -602,11 +658,6 @@ static void component_body(Cpu *c) {
     if (!gname(entry, text, sizeof text) || strncmp(text, "hige", 4)) return;
     float value;
     memcpy(&value, &c->v[0], sizeof value);
-    if (mode && *mode) {
-        static unsigned logs;
-        if (logs++ < 80) rt_log("avatar beard: component %s index %u value %.3f", text, index, value);
-        if (!strcmp(mode, "show")) { value = 1.0f; memcpy(&c->v[0], &value, sizeof value); return; }
-    }
     if (!feature_on()) return;
     cur_field = 0;
     if (!creator_shown()) {   // not the creator's avatar: the player's own in the field is the one whose head carries the numbered components, when the sidecar knows its record

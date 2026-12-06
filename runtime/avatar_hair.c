@@ -125,17 +125,7 @@ static void set_overlay(uint32_t face);
 #define NPC_FIRST 114   // the story characters' rows, 114 to 132 (no icon, no creator face)
 #define NPC_LAST 132
 
-// The built-in extras (in use when XCX_HAIR_EXTRA is not set), part 1: hairstyles the creator lists on some faces only, shown
-// on every face of the same gender. The story characters' hairstyles (rows 114 to 132) are not in the built-in list: their
-// icons are solid colours painted on icon cells, and every cell is a creator hairstyle that now shows on every face (see
-// XCX_HAIR_EXTRA to add them anyway, with the placeholder icon).
-static const struct { uint32_t faces, row; } builtin[] = {
-    {MALE_FACES, 134}, {MALE_FACES, 135}, {MALE_FACES, 136},
-    {FEMALE_FACES, 133}, {FEMALE_FACES, 137}, {FEMALE_FACES, 138},
-    {FEMALE_FACES, 139}, {FEMALE_FACES, 140}, {FEMALE_FACES, 141},
-};
-
-// Part 2: the creator's own hairstyles. Every face has eight hairstyles of its own (rows r0 to r0 + n - 1 of
+// The creator's own hairstyles. Every face has eight hairstyles of its own (rows r0 to r0 + n - 1 of
 // ITM_AvatarHairList). The three faces of a head family have the same file names for them, but the designs are not the
 // same on every face (the first male preset's list and the older presets' lists each have designs the other lacks), so
 // every face lists the rows of every face of its gender. group and var: from the names of the faces' hairstyle models;
@@ -149,9 +139,9 @@ static const FaceInfo fi[14] = {
 static int own_hair_row(uint32_t face, uint32_t row) { return face < 14 && row >= fi[face].r0 && row < (uint32_t)fi[face].r0 + fi[face].n; }
 
 // The creator's hair grid is one list: every hairstyle of the face's gender (the icons are the game's own), then the other gender's (their own
-// sheet's art: the items carry that gender's flag word, see avatar_hair_items). Rows 115, 120 and 122 render bald or as a bare patch of scalp, so
-// they stay out, and so do the story characters' rows (114 to 132: no name, no icon); XCX_HAIR_EXTRA can list them (solid colours on cells of
-// a list that does not show them).
+// sheet's art: the items carry that gender's flag word, see avatar_hair_items). The story characters' rows (114 to 132) follow at the end, each with
+// an icon slot of its own (story_slot below). Rows 115, 120 and 122 are left out: they show a bald head, a bare crown and a bare forehead, which are the characters' own
+// designs and not a fit problem; XCX_HAIR_EXTRA can list them.
 static void build_default(void) {
     n_extra = 0;
     for (uint32_t row = 1; row <= 141 && n_extra < MAX_EXTRA; row++) {
@@ -259,14 +249,20 @@ static volatile int builder_seen;
 // The creator is up: its per-frame update ran lately, or its list was just built (the build comes before the first update). The hooks on
 // the game's table readers and on the skinning step answer only then, so a hair in the field (the player's own avatar, story characters,
 // NPCs) is left as the game made it.
-static int creator_up(void) {
-    return ui_live() || (builder_seen && (unsigned)frame_step_ticks() - builder_tick < 20);
+static volatile unsigned cu_at = ~0u;   // creator_up's answer is kept for the tick it was worked out in; anything that makes the creator live resets it
+static volatile int cu_answer;
+static int creator_up(void) {   // asked for every bone of every skin the game poses: worked out once per tick (the state word's page check is a system call on Windows)
+    unsigned now = (unsigned)frame_step_ticks();
+    if (now == cu_at) return cu_answer;
+    int v = ui_live() || (builder_seen && now - builder_tick < 20);
+    cu_answer = v; cu_at = now;
+    return v;
 }
 
 void avatar_hair_face(uint64_t self, uint64_t face) {
     parse();
     cur_builder = self;
-    builder_tick = (unsigned)frame_step_ticks(); builder_seen = 1;
+    builder_tick = (unsigned)frame_step_ticks(); builder_seen = 1; cu_at = ~0u;
     driver_start();
     if ((uint32_t)face != cur_face) {
         rt_log("avatar hair: list built for face %u", (uint32_t)face);
@@ -375,8 +371,7 @@ int avatar_hair_hige(Cpu *c) {
     // On when XCX_HAIR_BEARDS is set (0 turns it off), else when the beard mod (tools/beard_mod.py) is installed: its head
     // models give faces 0 to 2 the facial hair they lack, so the tabs then show something on every male face.
     const char *env = cfg_get("XCX_HAIR_BEARDS");
-    char probe[256];
-    if (env ? *env == '0' : !romfs_mod_file("chr/fc/fc111002.wimdo", probe, sizeof probe)) return 0;
+    if (env ? *env == '0' : !romfs_mod_file("chr/fc/fc111002.wimdo", NULL, 0)) return 0;
     uint32_t face = LD32(c->x[0]);
     if (face > 6) return 0;
     c->x[0] = 2;
@@ -724,7 +719,7 @@ static volatile int driver_on;   // the helper thread runs
 // that a freed object whose state word happens to read 41 counts as live for up to two minutes after the creator closes.
 static volatile unsigned ui_tick_seen;   // frame_step_ticks() at the last avatar_hair_tick for cur_ui (or the last list build)
 static volatile int ui_ticked;
-static void ui_stamp(void) { ui_tick_seen = (unsigned)frame_step_ticks(); ui_ticked = 1; }
+static void ui_stamp(void) { ui_tick_seen = (unsigned)frame_step_ticks(); ui_ticked = 1; cu_at = ~0u; }
 static int ui_live_within(unsigned ticks) { return cur_ui && ui_ticked && (unsigned)frame_step_ticks() - ui_tick_seen < ticks; }
 // The creator's UI object is freed when the creator closes (the game's Start, or leaving the screen), and its memory can be given back to the host: the
 // state word is read only while the page is still committed. (Reading it unguarded crashed the game after "Begin the game with this avatar?": the text
