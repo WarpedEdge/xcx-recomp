@@ -43,7 +43,7 @@ static char manifest_path[1100];   // the mod's facial-hair-styles.txt (the styl
 static unsigned cfg_at;       // last probe, in UI updates
 
 // XCX_BEARD_PERF=1: the time the hooks take (calls and microseconds per hook), logged every 10 seconds; nothing is measured without it.
-enum { PF_COMPONENT, PF_CTL, PF_TICK, PF_COUNT };
+enum { PF_COMPONENT, PF_CTL, PF_TICK, PF_HOLDER, PF_COUNT };
 static uint64_t pf_ns[PF_COUNT], pf_calls[PF_COUNT], pf_last;
 static int bperf_on(void) { static int v = -1; if (v < 0) v = test_key("XCX_BEARD_PERF") != NULL; return v; }
 static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
@@ -54,9 +54,9 @@ static void bperf_end(int which, uint64_t t0) {
     pf_ns[which] += t - t0; pf_calls[which]++;
     if (!pf_last) pf_last = t;
     if (t - pf_last > 10000000000ull) {
-        rt_log("avatar beard perf (10 s): component %llu calls %llu us, loop %llu calls %llu us, ui update %llu calls %llu us",
+        rt_log("avatar beard perf (10 s): component %llu calls %llu us, loop %llu calls %llu us, ui update %llu calls %llu us, holder search %llu calls %llu us",
                (unsigned long long)pf_calls[PF_COMPONENT], (unsigned long long)(pf_ns[PF_COMPONENT] / 1000), (unsigned long long)pf_calls[PF_CTL], (unsigned long long)(pf_ns[PF_CTL] / 1000),
-               (unsigned long long)pf_calls[PF_TICK], (unsigned long long)(pf_ns[PF_TICK] / 1000));
+               (unsigned long long)pf_calls[PF_TICK], (unsigned long long)(pf_ns[PF_TICK] / 1000), (unsigned long long)pf_calls[PF_HOLDER], (unsigned long long)(pf_ns[PF_HOLDER] / 1000));
         memset(pf_ns, 0, sizeof pf_ns); memset(pf_calls, 0, sizeof pf_calls); pf_last = t;
     }
 }
@@ -397,6 +397,71 @@ static int hige_numbered(uint64_t name_ptr) {   // higeU<digit> or higeD<digit>:
 }
 static float f32_at(uint64_t a) { uint32_t b = LD32(a); float v; memcpy(&v, &b, sizeof v); return v; }
 
+
+// ---- which model in the field is the player's
+// Every model the game builds has a holder record: the controller's address, the word 0x0000010100000008, and 96 bytes before it a pointer to the request object the model was
+// built from (its first word is the vtable at main+0x1c4a368, the model's name sits inline at +0x20: "myAvatar" for the player on foot, "cockpit_myAvatar" in a Skell's cockpit,
+// "presetpc0011" for a party member). Nothing points from the controller to its holder, so the holder is found once by looking for the controller's address in the heap; after that
+// the cached holder is re-read each time. A hired or recruited avatar that wears the same head file is built from a request with another name, so it is not the player's.
+#define HOLDER_VTBL (MAIN_BASE + 0x1c4a368ull)
+#define HOLDER_TAG 0x0000010100000008ull
+static int heap_readable(uint64_t a, uint64_t n) {
+    uint64_t end;
+    int st = plat_mem_state(a, a + n, &end);
+    return (st == PLAT_PROT_RW || st == PLAT_PROT_READ) && end >= a + n;
+}
+static void committed_runs(uint64_t base, uint64_t size, uint64_t *lo, uint64_t *len, int *nr, int max);
+static int holder_name_is_player(uint64_t holder) {   // -1: the holder is gone or not a holder, 0: another model, 1: the player's
+    if (!heap_readable(holder - 96, 104) || LD64(holder + 8) != HOLDER_TAG) return -1;
+    uint64_t req = LD64(holder - 96);
+    if (!req || !heap_readable(req, 0x60) || LD64(req) != HOLDER_VTBL) return -1;
+    char nm[41];
+    for (int i = 0; i < 40; i++) nm[i] = (char)LD8(req + 0x20 + i);
+    nm[40] = 0;
+    static const char *own;   // XCX_BEARD_OWN_NAME (a test key) stands in for the player's name to check that a model with another name is left alone
+    if (!own) { const char *k = test_key("XCX_BEARD_OWN_NAME"); own = k && *k ? k : "myAvatar"; }
+    return strstr(nm, own) != NULL;
+}
+static uint64_t find_holder(uint64_t ctl) {
+    const RtGuestLayout *L = mem_layout();
+    uint64_t lo[256], len[256]; int nr = 0;
+    committed_runs(L->heap.base, L->heap.size, lo, len, &nr, 256);
+    committed_runs(L->alias.base, L->alias.size, lo, len, &nr, 256);   // the models' objects sit in the alias region
+    for (int r = 0; r < nr; r++) {
+        const uint64_t *q = (const uint64_t *)(uintptr_t)lo[r];
+        uint64_t words = len[r] / 8;
+        for (uint64_t i = 0; i < words; i++)
+            if (q[i] == ctl && holder_name_is_player((uint64_t)(uintptr_t)(q + i)) >= 0) return (uint64_t)(uintptr_t)(q + i);
+    }
+    return 0;
+}
+#define PM_CACHE 8
+static struct { uint64_t ctl, holder; unsigned tick, wait; int tries; } pm[PM_CACHE];   // wait: ticks before the next search for a controller without a holder
+static int model_is_players(uint64_t ctl) {   // the model whose controller is ctl was built for the player's own avatar
+    unsigned now = (unsigned)frame_step_ticks();
+    int slot = -1, free_slot = -1;
+    for (int i = 0; i < PM_CACHE; i++) { if (pm[i].ctl == ctl) { slot = i; break; } if (!pm[i].ctl && free_slot < 0) free_slot = i; }
+    if (slot >= 0 && pm[slot].holder) {
+        int v = holder_name_is_player(pm[slot].holder);
+        if (v >= 0 && LD64(pm[slot].holder) == ctl) return v;
+        pm[slot].holder = 0;
+    }
+    if (slot < 0) slot = free_slot >= 0 ? free_slot : (int)(now % PM_CACHE);
+    else if (pm[slot].tick && (pm[slot].tries >= 4 || now - pm[slot].tick < pm[slot].wait)) return 0;   // no holder a moment ago: the search reads the whole heap, so it backs off (60, 240, 960, 3840 ticks) and then stops
+    if (pm[slot].ctl != ctl) { pm[slot].tries = 0; pm[slot].wait = 60; }
+    pm[slot].ctl = ctl; pm[slot].tick = now;
+    uint64_t t0 = bperf_begin(), tv = verbose() ? now_ns() : 0;
+    pm[slot].holder = find_holder(ctl);
+    bperf_end(PF_HOLDER, t0);
+    if (!pm[slot].holder) { pm[slot].tries++; pm[slot].wait *= 4; }
+    int v = pm[slot].holder ? holder_name_is_player(pm[slot].holder) : -1;
+    if (verbose()) {
+        char nm[41] = "";
+        if (pm[slot].holder) { uint64_t req = LD64(pm[slot].holder - 96); for (int i = 0; i < 40; i++) nm[i] = (char)LD8(req + 0x20 + i); nm[40] = 0; }
+        rt_log("avatar beard: controller %#llx: holder %#llx, model name \"%s\" (%s; the search took %llu us)", (unsigned long long)ctl, (unsigned long long)pm[slot].holder, nm, v > 0 ? "the player's" : v == 0 ? "not the player's" : "no holder found", (unsigned long long)((now_ns() - tv) / 1000));
+    }
+    return v > 0;
+}
 static void component_body(Cpu *c);
 void avatar_beard_component(Cpu *c) { uint64_t t0 = bperf_begin(); component_body(c); bperf_end(PF_COMPONENT, t0); }
 static void component_body(Cpu *c) {
@@ -422,7 +487,7 @@ static void component_body(Cpu *c) {
         uint64_t d = LD64(F), n = d ? LD32(d + 0x74) : 0;
         int numbered = 0;
         for (uint32_t i = 0; i < n && i < 256 && !numbered; i++) { uint64_t np = LD64(arr + (uint64_t)i * 0xb0); numbered = np && hige_numbered(np); }
-        if (numbered) { field_styles(); cur_field = fst_valid; }
+        if (numbered && cur_ctl && model_is_players(cur_ctl)) { field_styles(); cur_field = fst_valid; }
     }
     int styled;
     int want = wanted(text, &styled);
