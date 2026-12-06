@@ -1411,8 +1411,9 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
 // bone element (v2, v3, v4, v6 after the loads at main+0x9bca10..0x9bca1c). Hook after the last load: while the creator is open, a matrix that
 // differs from the one of the wearer's own skeleton (same bone name, the creator face's gender) is replaced by the wearer's, so a hair made for
 // the other gender (or another head) is placed as if it were made for this one. Per bone the answer is cached by element address and checked
-// against the file's matrix, so a reused address is decided again.
-typedef struct { uint64_t elem; RigW *rw; float orig[16]; float fix[16]; uint8_t state, fld; uint32_t gen; uint32_t key, sgen; } IbCache;   // state 1 keep, 2 replace; fld: decided for the player's model in the field
+// against the file's matrix, so a reused address is decided again. The skin and its bone table are part of the check: a hair loaded at the address of the one before
+// it has the same bind for the scalp cap's bone (all the female hairs share it), and kept the values of the hairstyle that was left.
+typedef struct { uint64_t elem, self, tbl; RigW *rw; float orig[16]; float fix[16]; uint8_t state, fld; uint32_t gen; uint32_t key, sgen; } IbCache;   // state 1 keep, 2 replace; fld: decided for the player's model in the field
 static IbCache ibc[8192];
 
 // A transform of the model about a pivot: scale, then a tilt about the left/right axis (degrees), then a shift (metres), as the matrix of an affine map.
@@ -1598,8 +1599,8 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
     float now[16];
     memcpy(&now[0], &c->v[2], 16); memcpy(&now[4], &c->v[3], 16); memcpy(&now[8], &c->v[4], 16); memcpy(&now[12], &c->v[6], 16);
     IbCache *e = &ibc[(elem >> 4) & 8191];
-    if (e->elem != elem || e->fld != fld || e->rw != wr || (!fld && e->key == mod_cur_key && e->sgen != sw_gen) || e->gen != ib_gen || memcmp(e->orig, now, sizeof now)) {
-        e->elem = elem; e->rw = wr; e->state = 1; e->gen = ib_gen; e->key = mod_cur_key; e->sgen = sw_gen; e->fld = (uint8_t)fld;   // the key the values belong to: when the cursor leaves this hairstyle its bones keep them
+    if (e->elem != elem || e->self != self || e->tbl != LD64(self + 0x130) || e->fld != fld || e->rw != wr || (!fld && e->key == mod_cur_key && e->sgen != sw_gen) || e->gen != ib_gen || memcmp(e->orig, now, sizeof now)) {
+        e->elem = elem; e->self = self; e->tbl = LD64(self + 0x130); e->rw = wr; e->state = 1; e->gen = ib_gen; e->key = mod_cur_key; e->sgen = sw_gen; e->fld = (uint8_t)fld;   // the key the values belong to: when the cursor leaves this hairstyle its bones keep them
         memcpy(e->orig, now, sizeof now);
         uint64_t tbl = LD64(self + 0x130);
         int hairm = tbl && (!fld || bone_table_ok(tbl, elem)) && is_hair_model(tbl);

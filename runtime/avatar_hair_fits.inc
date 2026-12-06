@@ -109,5 +109,14 @@ static const struct { uint32_t key; uint16_t faces; double v[MG_N][MP_N]; } mod_
     // Rows 115, 120 and 122 are no fit problem: the hair is the story character's own bald, receding or high-forehead design (row 122 is a clean bald scalp, row 120
     // keeps only dark hair at the back and sides, row 115 has a bare forehead under long spikes) and its bind is decided as the wearer's own gender.
     // ---- end of the story rows 114 to 123 ----
+    // The female story characters' hairstyles (rows 124 to 132) on the male faces 0 to 2: cut for the female skeleton, so the fit of a hair cut for the other gender applies
+    // first and these values come on top. Fitted by hand with the Modify window's parameters on face 0 and checked on the faces 1 and 2; each entry names the row.
+    // Rows 125, 126 and 128 to 131 need nothing (on the female faces none of the nine does).
+    // The gender fit moves the scalp cap's bone 2.8 cm back, which suits most female hairs but leaves a bare forehead under the three with a parted fringe: the cap comes forward.
+    {248, 0x7, {{0}, {0, 0, 0, 0.045, 0}, {0}, {0}, {0}, {0}}},   // hair 124 (story row 124, long, parted fringe), male wearer: the bare forehead is covered
+    {264, 0x7, {{0}, {0, 0, 0, 0.045, 0}, {0}, {0}, {0}, {0}}},   // hair 132 (story row 132, long, parted fringe), male wearer: the same
+    // A short hair: moving the cap further forward leaves the back of the head bare, so it comes down as well; the older heads of the faces 1 and 2 need it lower and larger
+    {254, 0x1, {{0}, {0, 0, -0.012, 0.02, 0}, {0}, {0}, {0}, {0}}},   // hair 127 (story row 127, short, swept fringe), male wearer, face 0
+    {254, 0x6, {{0}, {0.04, 0, -0.02, 0.03, 0}, {0}, {0}, {0}, {0}}},   // hair 127 (story row 127), male wearer, faces 1 and 2
     {0xffffffffu, 0, {{0}}},
 };
