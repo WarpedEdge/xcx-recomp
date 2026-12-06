@@ -2281,10 +2281,6 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
     ImGui::End();
 }
 
-// The creator's hair pages hint (runtime/avatar_hair.c): the page button (the top face button: Triangle on a PlayStation pad, Space on the
-// keyboard) turns the pages of the style grid. Drawn at the bottom left of the game picture while the Style grid is open, with the glyph the
-// glyph system picks for the controller and style in use (a tile of the glyph art pack, or a plain round button for the native style).
-extern "C" int avatar_hair_hint(int *page, int *male, int *source, int *family, int *symbol);
 extern "C" int avatar_hair_modify_ui(char lines[48][72], int *open, int *sel);
 extern "C" int avatar_hair_listbar(float *pos, float *len);
 extern "C" int avatar_hair_dialog(void);
@@ -2423,11 +2419,6 @@ static float glyph_at(ImDrawList *dl, int symbol, float x, float cy, float size)
         dl->AddText(nullptr, ImGui::GetFontSize() * f, ImVec2(cx - ls.x * f / 2, cy - ls.y * f / 2), IM_COL32(30, 42, 56, 255), lab);
     }
     return size;
-}
-
-static void hint_glyph(ImDrawList *dl, int symbol, float cx, float cy, float size) {   // centred on cx
-    float w = glyph_at(nullptr, symbol, 0, cy, size);
-    glyph_at(dl, symbol, cx - w / 2, cy, size);
 }
 
 // The Modify window (runtime/avatar_hair.c): the creator's category list has a Modify row, and while the cursor is on it this window takes the place of the
@@ -2700,41 +2691,10 @@ static void hint_draw(const MenuTarget *t, float scale) {
     corner_draw(t, false);
 }
 
-// The panels at the bottom left of the picture: the Modify window's buttons (legend), or the page hint of the Style grid. The page hint stays while the F1 menu is open (the Modify window does not, so neither does its legend).
+// The panel at the bottom left of the picture: the Modify window's buttons (legend). It stays while the F1 menu is open.
 static void corner_draw(const MenuTarget *t, bool f1) {
     glyph_refresh();
     legend_draw(t, f1);
-    int page, male, source, family, symbol;
-    if (!avatar_hair_hint(&page, &male, &source, &family, &symbol)) return;
-    static int logged_page = -1, logged_source = -1, logged_symbol = -1;
-    if (logged_page != page || logged_source != source || logged_symbol != symbol) {
-        logged_page = page; logged_source = source; logged_symbol = symbol;
-        int16_t art[GLYPH_SYMBOLS];
-        glyph_current_symbol_set(art);
-        rt_log("menu: hair page hint drawn: page %d, %s, family %d, button %s, glyph %s", page, source == GLYPH_SOURCE_KEYBOARD ? "keyboard" : "pad", family,
-               symbol == SYM_Y ? "Y" : "X", art[symbol] >= 0 ? glyph_art_name((unsigned)art[symbol]) : "native");
-    }
-    float gw = t->image_w > 0 ? (float)t->image_w : 16.f, gh = t->image_h > 0 ? (float)t->image_h : 9.f;
-    float s = std::min((float)t->width / gw, (float)t->height / gh), pw = gw * s, ph = gh * s;
-    float ox = ((float)t->width - pw) / 2, oy = ((float)t->height - ph) / 2;
-    const char *name = page == 2 ? "Story characters" : (page == 0) == (male != 0) ? "Male hairstyles" : "Female hairstyles";
-    char line[96];
-    snprintf(line, sizeof line, "%s  %d / 3", name, page + 1);
-    const char *head = "Change page";
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
-    float u = ph / 1080.f * 1.35f;   // sized with the game picture
-    float u1 = u * 0.78f;
-    ImVec2 ts = ImGui::CalcTextSize(line), hs = ImGui::CalcTextSize(head);
-    float tx = std::max(ts.x * u, hs.x * u1), th = ts.y * u, th1 = hs.y * u1, ic = (th + th1) * 1.15f, pad = th * 0.45f;
-    float gw2 = ic * 0.9f;
-    float w = pad + gw2 + pad + tx + pad, h = ic + pad;
-    ImVec2 p0((float)t->width * 0.012f, (float)t->height * 0.985f - h), p1(p0.x + w, p0.y + h);   // the bottom left corner, under the Modify row
-    dl->AddRectFilled(p0, p1, IM_COL32(6, 14, 22, 205), h * 0.25f);
-    dl->AddRect(p0, p1, IM_COL32(120, 215, 235, 220), h * 0.25f, 0, std::max(1.f, h * 0.04f));
-    hint_glyph(dl, symbol, p0.x + pad + gw2 / 2, p0.y + h / 2, ic * 0.95f);
-    float x = p0.x + pad + gw2 + pad, y0 = p0.y + (h - th - th1) / 2;
-    dl->AddText(nullptr, ImGui::GetFontSize() * u1, ImVec2(x, y0), IM_COL32(150, 215, 232, 255), head);
-    dl->AddText(nullptr, ImGui::GetFontSize() * u, ImVec2(x, y0 + th1), IM_COL32(245, 250, 252, 255), line);
 }
 
 // ---- the test plan (XCX_MENU_TEST_CAL; test hooks, test_hooks.h; the lines are in the test hooks' comment above)
@@ -3460,8 +3420,6 @@ static void perf_draw(const MenuTarget *t, float scale) {
 }
 
 static bool hint_wanted() {
-    int page, male, source, family, symbol;
-    if (avatar_hair_hint(&page, &male, &source, &family, &symbol)) return true;
     char lines[48][72];
     int open = 0, sel = -1;
     if (avatar_hair_modify_ui(lines, &open, &sel) > 0) return true;   // the Modify window is shown too

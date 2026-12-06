@@ -25,13 +25,13 @@
 
 static struct { uint32_t faces, row; int logged; } extra[MAX_EXTRA];   // faces: bit mask, bit n = base face n
 static int n_extra, parsed;
-static int page, custom;
+static int custom;   // XCX_HAIR_EXTRA is set: its list replaces the built-in one
 // Size and place of a hair cut for the other gender (scale, lift, forward: about the wearer's head joint): the other gender's hair caps are smaller than this skull.
 static const double tune_sm[3] = {1.0, 0.005, -0.043};   // the side locks' bones of a female hair on a male head
 static const double tune_cm[3] = {1.06, 0.0, -0.028};   // the scalp cap's bone of a female hair on a male head
 static const double tune_m[3] = {1.0, 0.0, 0.0}, tune_f[3] = {1.0, 0.0, 0.0}, tune_x[3] = {1.1, 0.01, 0.0};   // a female hair on a male head and a male hair on a female head; tune_x: the faces 12 and 13's hairs on the other female faces
 static volatile uint32_t sw_gen = 1;   // another hairstyle came under the cursor: the binds decided for that hairstyle's key are decided again (the ones of the hairstyle that was left keep what they had)
-static volatile uint32_t ib_gen = 1;   // page: 0 the face's gender, 1 the other gender, 2 the story characters; custom: XCX_HAIR_EXTRA is set
+static volatile uint32_t ib_gen = 1;   // another round of decisions for the hair bones (the fit); bumped when what they depend on changes
 static uint32_t cur_face = 0xffffffffu;
 
 // ---- Modify: the player's live adjustment of a hair worn on the other gender's head (the row under the creator's category list, opened with
@@ -148,22 +148,16 @@ static const FaceInfo fi[14] = {
 };
 static int own_hair_row(uint32_t face, uint32_t row) { return face < 14 && row >= fi[face].r0 && row < (uint32_t)fi[face].r0 + fi[face].n; }
 
-// The creator's hair grid is shown in pages (XCX_HAIR_PAGE): 0 the hairstyles of the face's gender (the icons are the game's own),
-// 1 the other gender's (their sheet's art, see avatar_icon_patch), 2 the story characters' (solid colours). A page's rows replace
-// the face's own eight, which avatar_hair_avt hides on pages 1 and 2. Rows 115, 120 and 122 render bald or as a bare patch of
-// scalp, so they stay out.
+// The creator's hair grid is one list: every hairstyle of the face's gender (the icons are the game's own), then the other gender's (their own
+// sheet's art: the items carry that gender's flag word, see avatar_hair_items). Rows 115, 120 and 122 render bald or as a bare patch of scalp, so
+// they stay out, and so do the story characters' rows (114 to 132: no name, no icon); XCX_HAIR_EXTRA can list them (solid colours on cells of
+// a list that does not show them).
 static void build_default(void) {
     n_extra = 0;
     for (uint32_t row = 1; row <= 141 && n_extra < MAX_EXTRA; row++) {
         if (row == 115 || row == 120 || row == 122) continue;
-        int npc_row = row >= NPC_FIRST && row <= NPC_LAST, male_row = row <= 56 || (row >= 134 && row <= 136);
-        uint32_t mask = 0;
-        for (int f = 0; f < 14; f++) {
-            int same = male_row == (f < 7);
-            if (page == 2 ? npc_row : (!npc_row && same == (page == 0))) mask |= 1u << f;
-        }
-        if (!mask) continue;
-        extra[n_extra].faces = mask;
+        if (row >= NPC_FIRST && row <= NPC_LAST) continue;   // the story characters' rows have no name and no icon: XCX_HAIR_EXTRA can still list them
+        extra[n_extra].faces = 0x3fffu;   // every hairstyle on every face: one list (avatar_hair_items puts the wearer's gender first)
         extra[n_extra].row = row;
         extra[n_extra].logged = 0;
         n_extra++;
@@ -177,8 +171,6 @@ static void parse(void) {
     parsed = 1;
     const char *s = cfg_get("XCX_HAIR_EXTRA");
     custom = s != NULL;
-    const char *pg = cfg_get("XCX_HAIR_PAGE");
-    page = pg && *pg >= '0' && *pg <= '2' ? *pg - '0' : 0;
     if (!s) {
         build_default();
         s = "";
@@ -280,7 +272,6 @@ void avatar_hair_face(uint64_t self, uint64_t face) {
     builder_tick = (unsigned)frame_step_ticks(); builder_seen = 1;
     driver_start();
     if ((uint32_t)face != cur_face) {
-        if (cur_face != 0xffffffffu && page != 0 && !custom) { page = 0; build_default(); }   // another base face (the gender or the face was changed): its own page first (a page change by the player marks the face unknown, see page_apply)
         rt_log("avatar hair: list built for face %u", (uint32_t)face);
         cur_face = (uint32_t)face;
         assign_npc(cur_face);
@@ -299,10 +290,6 @@ static int native_face(uint32_t row) {
 int avatar_hair_avt(Cpu *c) {
     if (!n_extra || cur_face == 0xffffffffu || !creator_up()) return 0;
     uint32_t row = LD32(c->x[0]);
-    if (page && !custom && cur_face <= 13 && native_face(row) == (int)cur_face && !listed(cur_face, row)) {
-        c->x[0] = 0xffff;   // the face's own rows are not on this page: another face
-        return 1;
-    }
     for (int i = 0; i < n_extra; i++) {
         if (cur_face > 13 || !(extra[i].faces >> cur_face & 1u) || extra[i].row != row) continue;
         if (!extra[i].logged && row >= NPC_FIRST && row <= NPC_LAST) {
@@ -349,7 +336,7 @@ static int row_group(uint32_t face, uint32_t row) {
 static uint32_t natural_rows(uint32_t face, uint32_t *out) {   // the rows of face's list, ascending
     uint32_t n = 0;
     for (uint32_t r = 1; r <= 141 && n < MAX_ITEMS; r++)
-        if ((!page && r >= fi[face].r0 && r < fi[face].r0 + fi[face].n) || listed(face, r)) out[n++] = r;
+        if ((r >= fi[face].r0 && r < fi[face].r0 + fi[face].n) || listed(face, r)) out[n++] = r;
     return n;
 }
 
@@ -387,6 +374,8 @@ static uint64_t cur_ui;   // the creator's UI object, noted when the grid's item
 static void ui_stamp(void);   // the UI is live now (below, with hair_tab_active)
 static uint32_t grid_order[192], grid_n;   // the rows of the grid in the order it shows them
 
+static volatile uint32_t worn_row, worn_face;   // the worn hairstyle's row (a pick, or the preset's own) and the face it is worn on
+static volatile int worn_valid;
 static volatile int fresh_pick = 1;   // the preset's hairstyle has not been looked up yet: the game's position word is still the one it worked out from the preset (in the face's own list)
 
 uint64_t avatar_hair_items(uint64_t ui, uint64_t index) {
@@ -425,31 +414,42 @@ uint64_t avatar_hair_items(uint64_t ui, uint64_t index) {
         static int logged;
         if (!logged++) rt_log("avatar hair: the grid's entries ordered by gender and story characters (%u entries)", n);
     }
-    // The word is written back below, so a later read of it (the cursor when the focus enters the grid) sees the position in this list too; a call that finds its
-    // own value there has nothing to translate.
-    static uint64_t stored_ui;
-    static uint32_t stored_face = ~0u, stored_val = ~0u;
-    if (!page && ui == stored_ui && face == stored_face && index == stored_val) return index;
-    if (index >= n) return index;
-    // The game found the position of the preset's hairstyle among the face's own list (its eight rows, then the bonus rows), not in the longer list built here:
-    // the face's own rows come first, so position k is row r0 + k, and after them the bonus rows of its gender. On the first face that is the same as the
-    // position in row order, on every other face it is not (the check mark of the preset 6 of the first screen sat on a hairstyle made for the first face).
-    uint32_t target = want[index];
-    if (!page && fresh_pick) {   // only the first build after a preset was chosen: later the word is a position in this list (the game writes it when a hairstyle is picked)
+    // An item of the other gender's carries that gender's flag word (+8, the avatar's gender word UI+0x6d0 for the hair items the game builds), so the cell pane draws
+    // it from the other gender's icon sheet: the one list shows both genders' own icons.
+    {
+        uint32_t wf = LD32(ui + 0x6d0);
+        static uint32_t logged_wf = ~0u;
+        for (uint32_t i = 0; i < n; i++) ST16(b + ITEM_BYTES * (uint64_t)i + 8, row_group(face, order[i]) == 1 ? (wf ^ 1u) : wf);
+        if (logged_wf != (wf | face << 8)) { logged_wf = wf | face << 8; rt_log("avatar hair: face %u, the avatar's gender word is %u; the other gender's items carry %u", face, wf, wf ^ 1u); }
+    }
+    // The game's position word (UI+0x70c) is not one kind of number: the record loader (main+0x769ee0, run by every apply and by the tab's entry routine) works it out as the
+    // position among the rows that pass the face compare, in row order; the pick handler (main+0x778b90) writes the cursor's position in the grid's own array instead; and
+    // for a preset the loader runs before this list exists, so it counts in the face's own list (its eight rows, then the bonus rows). With the wearer's gender sorted first the
+    // grid's order is not row order, so the worn hairstyle is kept as a row: noted at a pick (avatar_hair_picked) or taken from the preset's own position the first time, and
+    // the word is written back as the position in this list's order.
+    uint32_t target = ~0u;
+    if (worn_valid && worn_face == face) target = worn_row;
+    else if (fresh_pick) {
         static const uint8_t bonus_m[] = {134, 135, 136}, bonus_f[] = {133, 137, 138, 139, 140, 141};
         const uint8_t *bonus = face < 7 ? bonus_m : bonus_f;
         uint32_t nb = face < 7 ? sizeof bonus_m : sizeof bonus_f;
         if (index < fi[face].n) target = fi[face].r0 + index;
         else if (index - fi[face].n < nb) target = bonus[index - fi[face].n];
-    }
+    } else if (index < n) target = order[index];
     for (uint32_t i = 0; i < n; i++)
         if (order[i] == target) {
             static uint32_t last_logged = ~0u;
             if (last_logged != (face << 16 | i)) { last_logged = face << 16 | i; rt_log("avatar hair: face %u, the game's position %u of the worn hairstyle is row %u, at position %u of the list", face, (unsigned)index, target, i); }
-            if (!page && fresh_pick) { ST32(ui + 0x70c, i); stored_ui = ui; stored_face = face; stored_val = i; fresh_pick = 0; }
+            ST32(ui + 0x70c, i);
+            worn_row = target; worn_face = face; worn_valid = 1; fresh_pick = 0;
             return i;
         }
     return index;
+}
+
+// After the pick handler stores the grid's cursor position as the position word (main+0x778c10): the picked row is the worn hairstyle now.
+void avatar_hair_picked(uint64_t ui, uint32_t row) {
+    worn_row = row; worn_face = LD32(ui + 0x7c8); worn_valid = 1; fresh_pick = 0;
 }
 
 // ---- the painted cells
@@ -460,10 +460,11 @@ uint64_t avatar_hair_items(uint64_t ui, uint64_t index) {
 #define CELL_BLOCKS 26   // a cell is 104 texels, 26 BC7 blocks, at level 0
 
 static PlatMutex ov_lock = PLAT_MUTEX_INIT;
-static struct { uint8_t cell, r, g, b; } ov[16];
-static uint8_t ov_num[64];   // per icon cell, the first of the two presets the hairstyle belongs to (1 to 13; 0 none): painted as two numbers at the bottom left
-static uint8_t ov_bad[40];   // the cells of the hairstyles that still do not fit, marked with an X
-static int n_ov, n_bad, ov_sex = -1, ov_page;
+static struct { uint8_t cell, r, g, b; } ov[16];   // solid colours on cells of the wearer's sheet (the rows of an XCX_HAIR_EXTRA list that have no icon)
+// Per icon sheet (0 male, 1 female; both are on show in the one list):
+static uint8_t ov_num[2][64];   // per icon cell, the first of the two presets the hairstyle belongs to (1 to 13; 0 none): painted as two numbers at the bottom left
+static uint8_t ov_bad[2][40];   // the cells of the hairstyles that still do not fit, marked with an X
+static int n_ov, n_bad[2], ov_sex = -1;
 static uint32_t ov_gen = 1;
 // FNV-1a of level 0 of the male and the female icon sheet as the 2.0.0 game stores it (read from the game, see the log line
 // below); only these two textures are painted.
@@ -486,86 +487,38 @@ static int row_cell(uint32_t row) {   // the cell of a creator row's icon in its
     return -1;
 }
 
-// The overlay for the list of face: the cells of its story-character colours, and of the hairstyles to mark. The sheet on show is the
-// face's own gender's on page 0 and the other's on page 1.
+// The overlay for the list of face: the cells of its story-character colours (an XCX_HAIR_EXTRA list), and, on each of the two icon sheets, the
+// hairstyles to mark and the preset numbers.
 static void set_overlay(uint32_t face) {
     typeof(ov) next;
     int n = n_npc;
     for (int k = 0; k < n && k < 16; k++) next[k].cell = npc[k].cell, next[k].r = npc[k].r, next[k].g = npc[k].g, next[k].b = npc[k].b;
-    uint8_t bad[sizeof ov_bad];
-    int nb = 0;
-    if (page != 2) {
-        int wearer_male = face < 7, sheet_male = (page == 0) == wearer_male;
-        const uint8_t *tab = wearer_male ? bad_female_on_male : bad_male_on_female;
-        size_t len = page == 1 ? (wearer_male ? sizeof bad_female_on_male : sizeof bad_male_on_female) : 0;
-        for (size_t i = 0; i < len && nb < (int)sizeof bad; i++) { int c = row_cell(tab[i]); if (c >= 0) bad[nb++] = (uint8_t)c; }
-        if (sheet_male)
-            for (size_t i = 0; i < sizeof bad_buzz && nb < (int)sizeof bad; i++) { int c = row_cell(bad_buzz[i]); if (c >= 0) bad[nb++] = (uint8_t)c; }
+    uint8_t bad[2][sizeof ov_bad[0]];
+    int nb[2] = {0, 0};
+    int wearer_male = face < 7;
+    for (int sh = 0; sh < 2; sh++) {
+        const uint8_t *tab = sh == 0 ? bad_male_on_female : bad_female_on_male;
+        size_t len = sh == 0 ? sizeof bad_male_on_female : sizeof bad_female_on_male;
+        if ((sh == 0) == wearer_male) len = 0;   // a hair of the wearer's own gender sits right (only the buzz cuts below)
+        for (size_t i = 0; i < len && nb[sh] < (int)sizeof bad[sh]; i++) { int c = row_cell(tab[i]); if (c >= 0) bad[sh][nb[sh]++] = (uint8_t)c; }
+        if (sh == 0)
+            for (size_t i = 0; i < sizeof bad_buzz && nb[sh] < (int)sizeof bad[sh]; i++) { int c = row_cell(bad_buzz[i]); if (c >= 0) bad[sh][nb[sh]++] = (uint8_t)c; }
     }
-    uint8_t num[sizeof ov_num];
+    uint8_t num[2][sizeof ov_num[0]];
     memset(num, 0, sizeof num);
-    if (page != 2) {   // the story characters' page reuses cells for its colours: no numbers there
-        int sheet_male = (page == 0) == (face < 7);
-        for (int f = sheet_male ? 0 : 7; f < (sheet_male ? 7 : 14); f++)
-            for (int i = 0; i < fi[f].n; i++) { unsigned c = icon_no[fi[f].icon0 + i]; if (c < sizeof num) num[c] = face_preset[f]; }
-    }
+    for (int f = 0; f < 14; f++)
+        for (int i = 0; i < fi[f].n; i++) { unsigned c = icon_no[fi[f].icon0 + i]; if (c < sizeof num[0]) num[f >= 7][c] = face_preset[f]; }
     plat_mutex_lock(&ov_lock);
-    if (n != n_ov || memcmp(next, ov, sizeof next[0] * (size_t)n) || ov_sex != (face > 6) || ov_page != page || nb != n_bad || memcmp(bad, ov_bad, (size_t)nb) || memcmp(num, ov_num, sizeof num)) {
+    if (n != n_ov || memcmp(next, ov, sizeof next[0] * (size_t)n) || ov_sex != (face > 6) || nb[0] != n_bad[0] || nb[1] != n_bad[1] || memcmp(bad[0], ov_bad[0], (size_t)nb[0]) ||
+        memcmp(bad[1], ov_bad[1], (size_t)nb[1]) || memcmp(num, ov_num, sizeof num)) {
         memcpy(ov_num, num, sizeof num);
         memcpy(ov, next, sizeof next[0] * (size_t)n);
         n_ov = n;
-        memcpy(ov_bad, bad, (size_t)nb);
-        n_bad = nb;
+        for (int sh = 0; sh < 2; sh++) { memcpy(ov_bad[sh], bad[sh], (size_t)nb[sh]); n_bad[sh] = nb[sh]; }
         ov_sex = face > 6;
-        ov_page = page;
         ov_gen++;
     }
     plat_mutex_unlock(&ov_lock);
-}
-
-// The other gender's icon sheet (page 1). The game uploads only the sheet of the creator's gender, so each sheet seen is kept
-// (levels 0 and 1, as uploaded) and written next to the exe, avatar-hair-sheet-0 (male) or -1 (female); a later run reads the
-// file when it needs the other sheet. Opening the other gender's creator once saves it.
-static uint8_t *saved[2][2];
-static size_t saved_len[2][2];
-static int saved_written[2];
-
-static int sheet_path(int sheet, char *out, size_t cap) {   // <profile>/avatar-hair-sheet-<0 male, 1 female>
-    const char *dir = rt_config()->profile;
-    return dir && snprintf(out, cap, "%s/avatar-hair-sheet-%d", dir, sheet) < (int)cap;
-}
-
-static void sheet_save(int sheet) {   // under ov_lock
-    char path[PLAT_PATH_MAX * 2 + 40];
-    if (saved_written[sheet] || !saved[sheet][0] || !saved[sheet][1] || !sheet_path(sheet, path, sizeof path)) return;
-    saved_written[sheet] = 1;
-    uint32_t hd[3] = {0x31534948u, (uint32_t)saved_len[sheet][0], (uint32_t)saved_len[sheet][1]};
-    size_t total = sizeof hd + saved_len[sheet][0] + saved_len[sheet][1];
-    uint8_t *buf = malloc(total);   // written whole to a temporary file and renamed: a crash in the middle keeps the old file
-    if (!buf) return;
-    memcpy(buf, hd, sizeof hd);
-    memcpy(buf + sizeof hd, saved[sheet][0], saved_len[sheet][0]);
-    memcpy(buf + sizeof hd + saved_len[sheet][0], saved[sheet][1], saved_len[sheet][1]);
-    if (plat_file_write_atomic(path, buf, total)) rt_log("avatar hair: the %s icon sheet is saved (%s)", sheet ? "female" : "male", path);
-    free(buf);
-}
-
-static void sheet_load(int sheet) {   // under ov_lock
-    char path[PLAT_PATH_MAX * 2 + 40];
-    if (saved[sheet][0] || !sheet_path(sheet, path, sizeof path)) return;
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
-    uint32_t hd[3];
-    if (fread(hd, sizeof hd, 1, f) == 1 && hd[0] == 0x31534948u && hd[1] && hd[2] && hd[1] < (1u << 26) && hd[2] < (1u << 26)) {
-        uint8_t *a = malloc(hd[1]), *b = malloc(hd[2]);
-        if (a && b && fread(a, 1, hd[1], f) == hd[1] && fread(b, 1, hd[2], f) == hd[2]) {
-            saved[sheet][0] = a; saved[sheet][1] = b;
-            saved_len[sheet][0] = hd[1]; saved_len[sheet][1] = hd[2];
-            saved_written[sheet] = 1;
-            rt_log("avatar hair: the %s icon sheet is read from %s", sheet ? "female" : "male", path);
-        } else { free(a); free(b); }
-    }
-    fclose(f);
 }
 
 uint32_t avatar_icon_gen(void) { return __atomic_load_n(&ov_gen, __ATOMIC_RELAXED); }
@@ -646,19 +599,22 @@ static void number_paint(uint8_t *dst, uint32_t rb, uint32_t x0, uint32_t y0, un
         }
 }
 
-// The cell of the worn hairstyle's icon (the Style row of the category list shows it): the UI's position word (+0x70c) is a position in the grid's order.
+// The cell of the worn hairstyle's icon on the male sheet (the Style row of the category list shows it): the UI's position word (+0x70c) is a position in the grid's order.
+// -1 when it is a female hairstyle (its cell is on the other sheet) or unknown.
 int avatar_hair_worn_cell(void) {
-    if (!cur_ui || page != 0) return -1;
+    if (!cur_ui) return -1;
     uint32_t pos = LD32(cur_ui + 0x70c);
-    return pos < grid_n ? row_cell(grid_order[pos]) : -1;
+    if (pos >= grid_n) return -1;
+    uint32_t row = grid_order[pos];
+    return row <= 56 || (row >= 134 && row <= 136) ? row_cell(row) : -1;
 }
 uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned level, uint8_t *dst, uint32_t rb, uint32_t rows) {
     static __thread int sheet = -2;   // -2 not a hair icon sheet, 0 male, 1 female
     static __thread uint32_t gen;
     static __thread int n;
     static __thread typeof(ov) mine;
-    static __thread uint8_t mybad[sizeof ov_bad], mynum[sizeof ov_num];
-    static __thread int sex, mypage, nbad;
+    static __thread uint8_t mybad[sizeof ov_bad[0]], mynum[sizeof ov_num[0]];
+    static __thread int sex, nbad;
     static __thread int small;       // 1 the Moustache icon sheet, 2 the Beard one (208 x 104, two cells; runtime/avatar_beard.c paints the row thumbnails)
     static __thread uint32_t sgen;
     if (level == 0) {
@@ -684,32 +640,16 @@ uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned lev
             rt_log("avatar hair: icon-sized texture %016llx (%s)", (unsigned long long)hash,
                    sheet < 0 ? "not a hair icon sheet" : sheet ? "female hair icons" : "male hair icons");
         }
-        plat_mutex_lock(&ov_lock);
-        gen = ov_gen, n = n_ov, sex = ov_sex, mypage = ov_page, nbad = n_bad;
-        memcpy(mine, ov, sizeof mine);
-        memcpy(mybad, ov_bad, sizeof mybad);
-        memcpy(mynum, ov_num, sizeof mynum);
-        plat_mutex_unlock(&ov_lock);
+        if (sheet >= 0) {
+            plat_mutex_lock(&ov_lock);
+            gen = ov_gen, n = n_ov, sex = ov_sex, nbad = n_bad[sheet];
+            memcpy(mine, ov, sizeof mine);
+            memcpy(mybad, ov_bad[sheet], sizeof mybad);
+            memcpy(mynum, ov_num[sheet], sizeof mynum);
+            plat_mutex_unlock(&ov_lock);
+        }
     }
     if (sheet == -2) return 0;
-    if (level <= 1) {
-        size_t len = (size_t)rb * rows;
-        plat_mutex_lock(&ov_lock);
-        if (!saved[sheet][level] || saved_len[sheet][level] != len) {   // keep the sheet as the game uploads it
-            free(saved[sheet][level]);
-            saved[sheet][level] = malloc(len);
-            saved_len[sheet][level] = len;
-            if (saved[sheet][level]) memcpy(saved[sheet][level], dst, len);
-            else saved_len[sheet][level] = 0;
-        }
-        sheet_save(sheet);
-        if (mypage == 1 && sheet == sex) {   // the other gender's page: that gender's sheet in place of this one
-            sheet_load(1 - sheet);
-            if (saved[1 - sheet][level] && saved_len[1 - sheet][level] == len) memcpy(dst, saved[1 - sheet][level], len);
-            else if (level == 0) rt_log("avatar hair: the %s icon sheet is not known yet (open the %s creator once)", sheet ? "male" : "female", sheet ? "male" : "female");
-        }
-        plat_mutex_unlock(&ov_lock);
-    }
     if (level <= 1 && n && sheet == sex) {
         uint32_t cb = CELL_BLOCKS >> level;
         for (int k = 0; k < n; k++) {
@@ -719,7 +659,7 @@ uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned lev
                 for (uint32_t x = x0; x < x0 + cb; x++) bc7_solid(dst + (size_t)y * rb + (size_t)x * 16, mine[k].r, mine[k].g, mine[k].b);
         }
     }
-    if (level <= 1 && nbad && sheet == sex) {
+    if (level <= 1 && nbad) {
         uint32_t cb = CELL_BLOCKS >> level, nbk = level ? 4 : 7;
         for (int k = 0; k < nbad; k++) {
             uint32_t x0 = (mybad[k] % CELLS_PER_ROW) * cb + cb - nbk, y0 = (mybad[k] / CELLS_PER_ROW) * cb + cb - nbk;   // at the bottom right: the numbers take the left
@@ -727,7 +667,7 @@ uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned lev
             badge_paint(dst, rb, x0, y0, nbk);
         }
     }
-    if (level <= 1 && sheet == sex) {   // the presets the hairstyle belongs to: two small numbers at the bottom left of its icon
+    if (level <= 1) {   // the presets the hairstyle belongs to: two small numbers at the bottom left of its icon
         uint32_t cb = CELL_BLOCKS >> level;
         int sc = level ? 1 : 3;
         for (uint32_t c = 0; c < sizeof mynum; c++) {
@@ -746,9 +686,8 @@ uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned lev
 }
 
 
-// ---- pages and the review run: one helper thread (started with the first list) watches the page button (Switch Y: Triangle on a
-// PlayStation pad), switches the page and has the game build its list again. The hair tab is active
-// while the UI word at +0x5fc is 5 and its style grid has the focus while the word at +0x758 is 1; the grid's cursor is its
+// ---- the helper thread: one thread (started with the first list) reads the creator's buttons for the Modify window and watches the hairstyle under the cursor.
+// The hair tab is active while the UI word at +0x5fc is 5 and its style grid has the focus while the word at +0x758 is 1; the grid's cursor is its
 // word at +0xc.
 #define B_L (1ull << 6)
 #define B_R (1ull << 7)
@@ -792,16 +731,8 @@ static int grid_focus(void) { return ui_live() && LD32(cur_ui + 0x758) == 1; }
 static int dialog_up(void) { return hair_tab_active() && LD32(cur_ui + 0x68) == 41; }
 int avatar_hair_dialog(void) { return dialog_up(); }
 
-// A new page: its rows, colours and sheet. The list is built again in place (avatar_hair_tick).
-static void page_apply(void) {
-    if (custom) return;
-    build_default();
-    cur_face = 0xffffffffu;   // the next build notes its face again: colours and the icon sheet follow the page
-    if (cur_builder) ST32(cur_builder + 0xbe0, 0xffffffffu);
-}
-
-// The hair tab built again where it stands: the game's per-frame UI update (main+0x768d50) calls avatar_hair_tick, which, when a page change
-// is waiting, runs the tab's own entry routine (main+0x76d45c: the tab word, the category list with the hair list, the grid) on the game's
+// The hair tab built again where it stands: the game's per-frame UI update (main+0x768d50) calls avatar_hair_tick, which, when a rebuild
+// is waiting (the Modify row's picture or the category list's window changed), runs the tab's own entry routine (main+0x76d45c: the tab word, the category list with the hair list, the grid) on the game's
 // thread. The tab is not left, so the camera and the other panels stay as they are.
 static volatile int refresh_req, refresh_runs, focus_req;   // focus_req: the category list takes the focus back (state 0xd of the same routine), after the Modify window
 static const uint32_t refresh_state = 0xb;   // the UI state the entry routine is given
@@ -830,16 +761,10 @@ int avatar_hair_tick(Cpu *c) {
             if (mod_open) { input_block_view(0); input_block(0); }   // the driver stops calling modify_input once cur_face is cleared: give the input back here
             mod_any = 0; mod_seen = 0; mod_open = 0; mod_cross = 1;
             cur_face = 0xffffffffu; cur_grid = 0;
-            fresh_pick = 1;
+            fresh_pick = 1; worn_valid = 0;
             ib_gen++;
             if (had) rt_log("avatar hair: back at the base selection (tab word %u): the fit and the Modify values are cleared", tw);
         } else if (tw >= 3) selecting = 0;
-    }
-    {   // the hair tab was left: the next visit starts on the page of the wearer's own gender
-        static int was_hair;
-        int now = hair_tab_active();
-        if (was_hair && !now && page != 0 && !custom) { page = 0; page_apply(); rt_log("avatar hair: the tab was left, the next visit starts on page 0"); }
-        was_hair = now;
     }
     if (snd_check && tick_count >= snd_check) { snd_check = 0; if (mod_open && !grid_focus()) snd_req = 1; }   // A opened the window but the game did not take it: the confirm sound is ours
     if (snd_req) {
@@ -903,32 +828,8 @@ int avatar_hair_tick(Cpu *c) {
     return 0;
 }
 
-static int refresh_in_place(void) {   // from the helper thread: 1 once the game has done it
-    int runs = refresh_runs;
-    refresh_req = 1;
-    for (int t = 0; t < 100 && refresh_runs == runs; t++) plat_sleep_ms(16);
-    if (refresh_runs == runs) { refresh_req = 0; rt_log("avatar hair: the page change was not picked up by the UI update"); return 0; }
-    return 1;
-}
-
-// After a page change the entry routine leaves the focus on the categories: press A until the grid has it (an A that comes while the UI is
-// still busy with the change is lost, so it is pressed again).
-static void regrid(void) {
-    for (int tries = 0; tries < 6 && !grid_focus(); tries++) {
-        plat_sleep_ms(tries ? 1000 : 1500);
-        if (grid_focus()) break;
-        input_inject(B_A, 4);
-        for (int t = 0; t < 12 && !grid_focus(); t++) plat_sleep_ms(100);
-    }
-}
-
-// The Style category's grid is the page grid: the tab is the hair tab and the category cursor is on Style.
+// The Style category's grid is open: the tab is the hair tab and the category cursor is on Style.
 static int style_open(void) { return hair_tab_active() && LD32(cur_ui + 0x708) == 0; }
-
-// The page button is Switch Y: the creator uses X (Save/Load Avatar Data) and the sticks, not Y. On a PlayStation or Xbox pad (the Xbox layout)
-// the pad's top button is Y, so it is Triangle there; with the Nintendo layout it is the west button, and on the keyboard whatever Y is bound
-// to (the left mouse button by default). The glyph system draws the glyph of whatever Y is bound to.
-static int page_symbol(void) { return SYM_Y; }
 
 // Modify's controls (read from the raw pad, the game's own input is blocked while the window is open): the window opens on the Modify row of the category
 // list (A on the row; faces whose list is full use Minus). Up and Down walk the rows of all parts, Left and Right change the value (held: repeating; ZL for
@@ -996,6 +897,13 @@ uint64_t avatar_hair_cats(uint64_t ui, uint64_t cursor) {
             rt_log("avatar hair: category item %u: id %#x count %u w8 %u kind %u wc %u b14 %u b32 %u", i, LD16(it), LD32(it + 4), LD16(it + 8), LD16(it + 0xa), LD16(it + 0xc), LD8(it + 0xe), LD8(it + 0x20));
         }
         rt_log("avatar hair: category vector begin %#llx end %#llx cap %#llx", (unsigned long long)b, (unsigned long long)e, (unsigned long long)cap);
+    }
+    {   // the Style row's picture is the worn hairstyle's icon: an item {+4 the hair row, +0xc the icon kind 5, +0xe the flags word}; a hairstyle of the other gender is drawn from that gender's sheet
+        uint32_t wf = LD32(ui + 0x6d0) & 0xffu;
+        for (uint32_t i = 0; i < n; i++) {
+            uint64_t it = b + (uint64_t)i * CAT_BYTES;
+            if (LD16(it + 0xc) == 5 && LD16(it + 0xa) == 6) ST8(it + 0xe, row_group(face, LD32(it + 4)) == 1 ? (wf ^ 1u) : wf);
+        }
     }
     avatar_beard_cat_items(b, n);   // the Mustache and Beard rows' thumbnails: the cell the picked style is painted on
     if (LD16(e - CAT_BYTES + 0xa) == KIND_MODIFY) return cursor;
@@ -1259,6 +1167,7 @@ static void modify_input(uint64_t rb, uint64_t md) {
             snd_check = tick_count + 4;   // the game plays its own sound when it takes the A press; if it has not by then, ours does
             input_block(1); input_block_view(1);
             mod_select(mod_idx);
+            if (test_key("XCX_HAIR_TRACE")) { int vis[MG_N]; rt_log("avatar hair: the Modify window opened on the hairstyle under the cursor (key %u, %d parts)", mod_cur_key, mod_parts(vis)); }
         }
         return;
     }
@@ -1290,6 +1199,7 @@ static void modify_input(uint64_t rb, uint64_t md) {
         if (v != *mv(mod_grp, mod_row)) snd_req = 3;   // the slider's sound, only for a step that moved it
         *mv(mod_grp, mod_row) = v;
         changed = 1;
+        if (test_key("XCX_HAIR_TRACE")) rt_log("avatar hair: Modify part %d row %d is now %.4f (hairstyle key %u)", mod_grp, mod_row, v, mod_cur_key);
     }
     hold = dir ? hold + 1 : 0;
     if (changed && bmod_now()) avatar_beard_fit_changed();
@@ -1337,40 +1247,17 @@ static void driver_fn(void *arg) {
             }
             if (mod_open) { prev = input_last_buttons(); continue; }
         }
-        uint64_t b = input_last_buttons(), down = b & ~prev;
-        prev = b;
-        if (custom || !(down & B_Y_BIT) || !style_open()) continue;
-        int in_grid = grid_focus();
-        page = (page + 1) % 3;
-        rt_log("avatar hair: page %d", page);
-        page_apply();
-        if (refresh_in_place() && in_grid) regrid();   // the entry routine leaves the focus on the categories: back into the grid
         prev = input_last_buttons();
     }
 }
 
 
-// The page hint (drawn by the host overlay, runtime/ui/menu.cpp, hint_draw): 1 while the Style grid of the hair tab is open and paging is on.
-// page 0 is the creator's gender, 1 the other gender, 2 the story characters; source and family are what the glyph system detects
-// (GLYPH_SOURCE_*, GLYPH_PAD_*); symbol is the glyph symbol of the page button (SYM_X or SYM_Y), which the glyph system draws for the style in use.
-int avatar_hair_hint(int *page_out, int *male, int *source, int *family, int *symbol) {
-    if (!driver_on || custom || !cur_ui || !style_open() || cur_face > 13 || dialog_up()) return 0;
-    InputMap m;
-    int layout;
-    input_glyph_snapshot(source, family, &layout, &m);
-    *page_out = page;
-    *male = cur_face < 7;
-    *symbol = page_symbol();
-    return 1;
-}
-
 static void driver_start(void) {
     static int started;
-    const char *pg = cfg_get("XCX_HAIR_PAGING");
-    if (started || (pg && !strcmp(pg, "0")) || custom) return;
+    if (started || custom) return;
     started = 1;
     driver_on = 1;
-    plat_thread_spawn(driver_fn, NULL, "avatar hair pages", 1 << 20);
+    plat_thread_spawn(driver_fn, NULL, "avatar hair input", 1 << 20);
 }
 
 // ---- fit of a part to the wearer's skeleton ----------------------------------------------------------------------------------------------------
@@ -1589,11 +1476,19 @@ static int other_gender_hair(uint64_t tbl, RigW *wr) {
     return cross;
 }
 
+// The hairstyle under the grid's cursor is the other gender's (the list's second part): a hair cut for the other gender is fitted whatever the shape test
+// says, because the preview's binds of such a hair are already the wearer's.
+static int cursor_other_gender(void) {
+    if (cur_face > 13 || !cur_grid) return 0;
+    uint32_t idx = LD32(cur_grid + 0xc);
+    return idx < grid_n && row_group(cur_face, grid_order[idx]) == 1;
+}
+
 // Female hairs of the faces 12 and 13 (rows 98 to 113) are cut for a skull that the other female faces do not have: worn on another female
 // face their scalp cap leaves a bare patch on the crown. A scale of 1.1 and a lift of 1 cm about the head joint covers it (the same values as
 // a female hair on a male head). Decided from the hairstyle under the grid's cursor.
 static int cap_fix_wanted(void) {
-    if (cur_face < 7 || cur_face > 13 || page != 0 || !cur_grid) return 0;
+    if (cur_face < 7 || cur_face > 13 || !cur_grid) return 0;
     uint32_t idx = LD32(cur_grid + 0xc);
     if (idx >= grid_n) return 0;
     int nf = native_face(grid_order[idx]);
@@ -1755,7 +1650,7 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                     }
                     if (!fld && mg > MG_ALL) { seen_cnt[mg]++; if (root) seen_root++; else seen_acc |= 1u << mg; }   // the bare root bone "DJ_hair" is no strand: it does not make an "Other strands" part
                     // the fit's own tuning is for a hair cut for the other gender; a hair of the wearer's own gender starts from nothing (and takes the player's changes alike)
-                    int cross = (!fld && page == 1) || capfix || other_gender_hair(tbl, wr);
+                    int cross = (!fld && cursor_other_gender()) || capfix || other_gender_hair(tbl, wr);
                     if (!fld) mod_cross = cross;
                     if (!cross) { s = 1.0; dy = dz = 0.0; }
                     // A hair of the wearer's own gender keeps the bind of its own model: its bones were placed by the artists against the hair's own pose (the front bones of a
@@ -1773,7 +1668,7 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                     }
                     int has_g = gs != 1.0 || gdx != 0.0 || gdy != 0.0 || gdz != 0.0 || gtilt != 0.0;
                     int has_m = ms != 1.0 || mdx != 0.0 || mdy != 0.0 || mdz != 0.0 || mtilt != 0.0;
-                    if ((s != 1.0 || dy != 0.0 || dz != 0.0 || has_m || has_g) && mg >= 0 && hw2 >= 0) {   // page 1 lists only the other gender's hairs; the preview's binds are already the wearer's, so the shape test cannot see it
+                    if ((s != 1.0 || dy != 0.0 || dz != 0.0 || has_m || has_g) && mg >= 0 && hw2 >= 0) {   // an other-gender hairstyle under the cursor: the preview's binds are already the wearer's, so the shape test cannot see it
                         double hj[3] = {wr->w[hw2].m[0][3], wr->w[hw2].m[1][3], wr->w[hw2].m[2][3]}, hc[3] = {hj[0], hj[1] + HEAD_CENTER_UP, hj[2]};
                         if (s != 1.0 || dy != 0.0 || dz != 0.0) fx = m4_mul(fx, m4_about(s, 0.0, hj, 0.0, dy, dz));
                         if (has_m) fx = m4_mul(fx, m4_about(ms, mtilt, hc, mdx, mdy, mdz));

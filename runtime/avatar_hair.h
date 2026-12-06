@@ -7,8 +7,8 @@
 void avatar_hair_face(uint64_t self, uint64_t face);
 uint64_t avatar_hair_items(uint64_t ui, uint64_t index);
 void avatar_hair_setcursor(Cpu *c);
+void avatar_hair_picked(uint64_t ui, uint32_t row);   // after the pick handler stores the cursor position: the picked row is worn now
 int avatar_hair_hige(Cpu *c);
-int avatar_hair_hint(int *page, int *male, int *source, int *family, int *symbol);
 int avatar_hair_tick(Cpu *c);
 int avatar_hair_modify_ui(char lines[48][72], int *open, int *sel);
 int avatar_hair_modify_open(void);   // the Modify window is open (the Mustache and Beard numbers stay away while it covers their grid)   // the window of the Modify row (runtime/ui/menu.cpp draws it)

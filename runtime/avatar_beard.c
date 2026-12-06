@@ -1312,8 +1312,10 @@ static void nat_off(void) {
 static uint32_t hair_flags = ~0u;
 uint64_t avatar_beard_iconkind(uint32_t kind, uint64_t item, uint32_t cur) {
     if (kind == 5) {   // the hair grid is built: the sheet shows hair again
-        if (hair_flags != LD16(item + 8) && verbose()) rt_log("avatar beard: the hair items carry flags %u", (unsigned)LD16(item + 8));
-        hair_flags = LD16(item + 8);
+        // the avatar's own gender word (the hair grid's items of the other gender carry the other one, runtime/avatar_hair.c, avatar_hair_items)
+        uint32_t wf = b_ui ? LD32(b_ui + 0x6d0) & 0xffffu : LD16(item + 8);
+        if (hair_flags != wf && verbose()) rt_log("avatar beard: the hair items carry flags %u", wf);
+        hair_flags = wf;
         nat_off();
         return cur;
     }
