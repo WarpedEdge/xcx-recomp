@@ -1238,13 +1238,13 @@ static void tick_body(Cpu *c) {
 // themselves), and a Mustache (7) or Beard (8) item's row is read as an id of that kind's icon table (MNU_AvrIconMoustacheList, MNU_AvrIconBeardList: two rows each, a
 // sheet of two cells each), while a hair item (kind 5) goes through the hair row's icon id to the hair icon table. Three hooks send the style items to the hair route: the icon
 // kind of an item with a virtual row id (VROW and up) becomes 5, the icon id reader answers the virtual row itself, and the cell lookup (main+0x546aec) answers the cell of
-// that virtual id. The male hair sheet (1664 x 416, 64 cells of 104 texels) has five blank cells (59 to 63);
-// the Mustache and Beard grids together need twelve, so seven of their styles borrow hair icons (58, 57, 56 ... in turn: the first seven that are not the worn hairstyle's, which the Style row shows)
+// that virtual id. The male hair sheet (1664 x 416, 64 cells of 104 texels) has five blank cells (59 to 63), and the last one holds the story characters' hairstyle icons (runtime/avatar_hair.c);
+// the Mustache and Beard grids together need twelve, so eight of their styles borrow hair icons (58, 57, 56 ... in turn: the first eight that are not the worn hairstyle's, which the Style row shows)
 // for as long as the grid is on show. avatar_icon_patch (runtime/avatar_hair.c) paints the cells whenever the sheet is uploaded, and the grid's switch to or from
 // these cells raises the sheet's generation so that it is uploaded again before the frame that shows it is drawn. Item 0 ("none") keeps the game's icon.
 #define N_NAT 12                 // the Mustache's 4 styles, then the Beard's 8: both sets are painted whenever either grid is on show, so that going from one grid to the other changes no cell
-static const uint8_t nat_free[5] = {59, 60, 61, 62, 63};
-static const uint8_t nat_lend[8] = {58, 57, 56, 55, 54, 53, 52, 51};
+static const uint8_t nat_free[4] = {59, 60, 61, 62};   // cell 63 holds the story characters' icons (runtime/avatar_hair.c)
+static const uint8_t nat_lend[9] = {58, 57, 56, 55, 54, 53, 52, 51, 50};
 static PlatMutex nat_lock = PLAT_MUTEX_INIT;
 static struct { int on, face; uint8_t cell[N_NAT + 1]; } nat;   // cell[1..4] the Mustache styles' cells, cell[5..12] the Beard styles' (cell[0] unused)
 static uint8_t *atlas;           // the picture file (see avatar_beard_icons_path): the pixels, after its 16 byte header
@@ -1270,11 +1270,11 @@ static int atlas_load(void) {
 static int native_ready(void) { return feature_on() && atlas_load(); }
 int avatar_beard_native_possible(void) { return atlas_load(); }
 
-// The cells of the styles on the male sheet: the five blank ones, then the first lent ones that are not the worn hairstyle's (the Style row shows that one).
+// The cells of the styles on the male sheet: the four blank ones that are left, then the first lent ones that are not the worn hairstyle's (the Style row shows that one).
 static void nat_assign(uint8_t cell[N_NAT + 1]) {
     int worn = avatar_hair_worn_cell(), k = 0, all[N_NAT];
-    for (int i = 0; i < 5; i++) all[k++] = nat_free[i];
-    for (int i = 0; i < 8 && k < N_NAT; i++)
+    for (int i = 0; i < 4; i++) all[k++] = nat_free[i];
+    for (int i = 0; i < 9 && k < N_NAT; i++)
         if (nat_lend[i] != worn) all[k++] = nat_lend[i];
     cell[0] = 0;
     for (int i = 0; i < N_NAT; i++) cell[1 + i] = (uint8_t)all[i];
@@ -1342,6 +1342,10 @@ int avatar_beard_iconno(Cpu *c) {
     uint64_t s = c->x[0];
     if (!s) return 0;
     uint32_t id = LD32(s);
+    if (LD16(s + 4) == 5) {   // a story character's hairstyle: the virtual sprite index of its slot (runtime/avatar_hair.c)
+        uint32_t cell = avatar_hair_story_cell(id);
+        if (cell) { c->x[0] = cell; return 1; }
+    }
     if (LD16(s + 4) != 5 || id < VROW || id >= VROW_END) return 0;
     uint32_t n = id & 0xff, beard = (id >> 8) & 1;   // the cell of the style: Mustache styles 1 to 4 are entries 1 to 4, Beard styles 1 to 8 entries 5 to 12
     uint32_t cell = 0;

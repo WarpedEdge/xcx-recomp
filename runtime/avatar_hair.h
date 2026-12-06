@@ -33,11 +33,17 @@ int avatar_hair_avt(Cpu *c);
 uint64_t avatar_hair_icon(uint64_t icon);
 int avatar_hair_iconid(Cpu *c);
 
-// Solid-colour icons for the hairstyles that have none (runtime/vk_texture.c calls these). avatar_icon_patch is called
-// for every level of every uploaded texture right after its block-linear deswizzle (dst: rows block rows of rb bytes). On
-// a hair icon sheet it paints the cells that stand in for the story characters' hairstyles; the result is the overlay
-// generation plus 1 at level 0 of a sheet, else 0. avatar_icon_gen changes when the overlay does, and a texture painted
-// with an older one is uploaded again.
+// The story characters' hairstyles have no icon of their own, so each listed story row gets a slot of a spare cell of the icon sheets: the IconID reader answers a slot's icon id, the
+// cell lookup (main+0x546aec, called from avatar_beard_iconno) turns it into a virtual sprite index (0 when id is not a slot's), and two hooks in the sprite pane's draw
+// (main+0xa2aff4) keep that index from being clamped or running the layout's sprite table over and write the slot's texture coordinates (runtime/avatar_hair.c).
+uint32_t avatar_hair_story_cell(uint32_t id);
+uint64_t avatar_hair_sprite_index(uint64_t idx);
+void avatar_hair_sprite_uv(uint64_t rec, uint64_t pane);
+
+// Painted icons (runtime/vk_texture.c calls these). avatar_icon_patch is called for every level of every uploaded texture right
+// after its block-linear deswizzle (dst: rows block rows of rb bytes). On a hair icon sheet it paints the story rows' slots, the
+// marks and the preset numbers; the result is the overlay generation plus 1 at level 0 of a sheet, else 0. avatar_icon_gen
+// changes when the marks do, and a texture painted with an older one is uploaded again.
 uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned level, uint8_t *dst, uint32_t rb, uint32_t rows);
 void avatar_icon_changed(void);    // something painted on the sheet changed: the sheet is uploaded again at its next use
 int avatar_hair_worn_cell(void);   // the cell of the worn hairstyle's icon on the sheet, -1 when unknown
