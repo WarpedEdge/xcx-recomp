@@ -350,8 +350,10 @@ static uint64_t styled_ctl;    // the controller that shows picked styles (the c
 
 static void ctl_body(Cpu *c);
 void avatar_beard_ctl(Cpu *c) { uint64_t t0 = bperf_begin(); ctl_body(c); bperf_end(PF_CTL, t0); }
+static void ring_note(uint64_t ctl);
 static void ctl_body(Cpu *c) {
     cur_ctl = c->x[0];
+    ring_note(cur_ctl);
     if (verbose()) {   // what the game data holds for the player now, to compare with the creator's last record (the sidecar line written for it)
         static uint64_t gd_logged;
         uint64_t gd = LD64(GAMEDATA_PTR), k = gd ? record_key(gd + GD_PLAYER_RECORD) : 0;
@@ -396,7 +398,7 @@ static float f32_at(uint64_t a) { uint32_t b = LD32(a); float v; memcpy(&v, &b, 
 // ---- which model in the field is the player's
 // Every model the game builds has a holder record: the controller's address, the word 0x0000010100000008, and 96 bytes before it a pointer to the request object the model was
 // built from (its first word is the vtable at main+0x1c4a368, the model's name sits inline at +0x20: "myAvatar" for the player on foot, "cockpit_myAvatar" in a Skell's cockpit,
-// "presetpc0011" for a party member). Nothing points from the controller to its holder, so the holder is found once by looking for the controller's address in the heap; after that
+// "presetpc0011" for a party member). Nothing points from the controller to its holder, so the holder is found once by looking for the controller's address in the alias region; after that
 // the cached holder is re-read each time. A hired or recruited avatar that wears the same head file is built from a request with another name, so it is not the player's.
 #define HOLDER_VTBL (MAIN_BASE + 0x1c4a368ull)
 #define HOLDER_TAG 0x0000010100000008ull
@@ -417,21 +419,29 @@ static int holder_name_is_player(uint64_t holder) {   // -1: the holder is gone 
     if (!own) { const char *k = test_key("XCX_BEARD_OWN_NAME"); own = k && *k ? k : "myAvatar"; }
     return strstr(nm, own) != NULL;
 }
+// Every holder record seen sits at the same place in a 4 KiB aligned block of the alias region (the address of the controller word ends in 0xb28), so one read per block finds it
+// (a few milliseconds for the region, where reading every word took 100 to 200 ms). The records are in the game's own memory pool, below ALIAS_POOL_END; the pages above hold the
+// mapped GPU memory, which the graphics code remaps while the game runs, and a read there from another thread than the game's can fault (seen as a host crash). This search runs
+// on the palette builder's thread as well as the game's, so it stays below that line.
+#define HOLDER_OFF 0xb28ull
+#define ALIAS_POOL_END 0x400000000ull
 static uint64_t find_holder(uint64_t ctl) {
     const RtGuestLayout *L = mem_layout();
     uint64_t lo[256], len[256]; int nr = 0;
-    committed_runs(L->alias.base, L->alias.size, lo, len, &nr, 256);   // the models' objects sit in the alias region (the heap held none in any run)
+    committed_runs(L->alias.base, L->alias.size, lo, len, &nr, 256);
     for (int r = 0; r < nr; r++) {
-        const uint64_t *q = (const uint64_t *)(uintptr_t)lo[r];
-        uint64_t words = len[r] / 8;
-        for (uint64_t i = 0; i < words; i++)
-            if (q[i] == ctl && holder_name_is_player((uint64_t)(uintptr_t)(q + i)) >= 0) return (uint64_t)(uintptr_t)(q + i);
+        uint64_t end = lo[r] + len[r];
+        if (end > ALIAS_POOL_END) end = ALIAS_POOL_END;
+        uint64_t at = (lo[r] & ~0xfffull) + HOLDER_OFF;
+        if (at < lo[r]) at += 0x1000;
+        for (; at + 8 <= end; at += 0x1000)
+            if (LD64(at) == ctl && holder_name_is_player(at) >= 0) return at;
     }
     return 0;
 }
 #define PM_CACHE 8
 static struct { uint64_t ctl, holder; unsigned tick, wait; int tries; } pm[PM_CACHE];   // wait: ticks before the next search for a controller without a holder
-static int model_is_players(uint64_t ctl) {   // the model whose controller is ctl was built for the player's own avatar
+static int model_is_players_body(uint64_t ctl) {   // the model whose controller is ctl was built for the player's own avatar
     unsigned now = (unsigned)frame_step_ticks();
     int slot = -1, free_slot = -1;
     for (int i = 0; i < PM_CACHE; i++) { if (pm[i].ctl == ctl) { slot = i; break; } if (!pm[i].ctl && free_slot < 0) free_slot = i; }
@@ -441,13 +451,13 @@ static int model_is_players(uint64_t ctl) {   // the model whose controller is c
         pm[slot].holder = 0;
     }
     if (slot < 0) slot = free_slot >= 0 ? free_slot : (int)(now % PM_CACHE);
-    else if (pm[slot].tick && (pm[slot].tries >= 4 || now - pm[slot].tick < pm[slot].wait)) return 0;   // no holder a moment ago: the search reads the whole heap, so it backs off (60, 240, 960, 3840 ticks) and then stops
-    if (pm[slot].ctl != ctl) { pm[slot].tries = 0; pm[slot].wait = 60; }
+    else if (pm[slot].tick && (pm[slot].tries >= 40 || now - pm[slot].tick < pm[slot].wait)) return 0;   // no holder a moment ago: the search is made again every 6 ticks, 40 times at most
+    if (pm[slot].ctl != ctl) { pm[slot].tries = 0; pm[slot].wait = 6; }
     pm[slot].ctl = ctl; pm[slot].tick = now;
     uint64_t t0 = bperf_begin(), tv = verbose() ? now_ns() : 0;
     pm[slot].holder = find_holder(ctl);
     bperf_end(PF_HOLDER, t0);
-    if (!pm[slot].holder) { pm[slot].tries++; pm[slot].wait *= 4; }
+    if (!pm[slot].holder) pm[slot].tries++;
     int v = pm[slot].holder ? holder_name_is_player(pm[slot].holder) : -1;
     if (verbose()) {
         char nm[41] = "";
@@ -455,6 +465,100 @@ static int model_is_players(uint64_t ctl) {   // the model whose controller is c
         rt_log("avatar beard: controller %#llx: holder %#llx, model name \"%s\" (%s; the search took %llu us)", (unsigned long long)ctl, (unsigned long long)pm[slot].holder, nm, v > 0 ? "the player's" : v == 0 ? "not the player's" : "no holder found", (unsigned long long)((now_ns() - tv) / 1000));
     }
     return v > 0;
+}
+
+// ---- which skin in the field is the player's (the hair fit, runtime/avatar_hair.c)
+// The controller's loop runs when the game builds or rebuilds a model; the controllers it ran for lately are kept in a ring. A controller of an avatar (a creator model:
+// flags at +0x2bc with bit 2 and bit 3 for a male or bit 4 for a female) is asked, when one of its skins is looked up, whether it is the player's own model (model_is_players:
+// the holder record with the name "myAvatar"; asked again every 6 ticks while it says no). A controller holds its model parts as a list of 16 byte
+// entries from +0x190 (seven of them); a part keeps an array of 0x180 byte slots from +0xb0 whose first word points to a unit that holds the skin object (the one the palette
+// builder serves bone by bone) at +0x3e0. Nothing points from the skin back, so a skin is looked up in the recent controllers.
+// A model the game builds for a cutscene is a copy of the avatar with no holder record. Its hair is the player's when the bone table of the hair skin (the inverse binds and
+// names, which differ between hair files) equals one of a skin of the player's own model that was seen before.
+static int model_is_players(uint64_t ctl);
+#define RING_N 16
+#define CTL_PARTS 0x190
+static struct { uint64_t ctl; unsigned tick, try_tick; int kind; } ring[RING_N];   // kind: 1 the player's own model, else not (asked again every 6 ticks while an avatar's controller is not)
+static uint64_t player_keys[32];   // bone table hashes of hair skins of the player's own model
+static int n_player_keys;
+static int ctl_is_avatar(uint64_t ctl) { uint32_t f = LD32(ctl + 0x2bc) & 0x1c; return f == 0xc || f == 0x14; }
+static void ring_note(uint64_t ctl) {   // the model controller's loop
+    unsigned now = (unsigned)frame_step_ticks();
+    int at = -1, old = 0;
+    for (int i = 0; i < RING_N; i++) {
+        if (ring[i].ctl == ctl) { at = i; break; }
+        if ((int)(ring[i].tick - ring[old].tick) < 0) old = i;
+    }
+    if (at < 0) { at = old; ring[at].ctl = ctl; ring[at].kind = 0; ring[at].try_tick = 0; }
+    ring[at].tick = now;
+}
+static int ptr_ok(uint64_t v, uint64_t n) { return v > 0x100000ull && v < (1ull << 40) && !(v & 7) && heap_readable(v, n); }
+static int ctl_holds_skin(uint64_t ctl, uint64_t skin) {
+    if (!ptr_ok(ctl, 0x300)) return 0;
+    for (int k = 0; k < 7; k++) {
+        uint64_t part = LD64(ctl + CTL_PARTS + 0x10ull * k);
+        if (!ptr_ok(part, 0xb8)) continue;
+        for (int j = 0; j < 8; j++) {
+            uint64_t slot = part + 0xb0 + 0x180ull * j;
+            if (!ptr_ok(slot, 8)) break;
+            uint64_t unit = LD64(slot);
+            if (ptr_ok(unit, 0x3e8) && LD64(unit + 0x3e0) == skin) return 1;
+        }
+    }
+    return 0;
+}
+static uint64_t skin_key(uint64_t skin) {   // FNV-1a over the bone table's elements; 0 when the table cannot be read
+    uint64_t tbl = ptr_ok(skin, 0x138) ? LD64(skin + 0x130) : 0, h = 1469598103934665603ull;
+    if (!tbl) return 0;
+    int n = 0;
+    for (int k = 0; k < 80; k++) {
+        uint64_t el = tbl + 0xb8ull * (uint64_t)k;
+        if (!heap_readable(el, 0xb8)) return 0;
+        uint32_t off = LD32(el);
+        if (!off || off > 0x8000) break;
+        for (int i = 0; i < 0xb8; i += 8) h = (h ^ LD64(el + (uint64_t)i)) * 1099511628211ull;
+        n++;
+    }
+    return n ? h : 0;
+}
+static int key_known(uint64_t key) { for (int i = 0; i < n_player_keys; i++) if (player_keys[i] == key) return 1; return 0; }
+static int player_skin_body(uint64_t skin, int *female) {
+    for (int i = 0; i < RING_N; i++) {
+        uint64_t ctl = ring[i].ctl;
+        if (!ctl || !ctl_holds_skin(ctl, skin)) continue;
+        *female = (LD32(ctl + 0x2bc) & 0x10) ? 1 : (LD32(ctl + 0x2bc) & 0x8) ? 0 : -1;
+        if (ring[i].kind != 1 && ctl_is_avatar(ctl) && (unsigned)frame_step_ticks() - ring[i].try_tick >= 6) {   // the holder record may be made a moment after the controller's first loop
+            ring[i].try_tick = (unsigned)frame_step_ticks();
+            ring[i].kind = model_is_players(ctl) ? 1 : 0;
+        }
+        if (ring[i].kind == 1) {
+            uint64_t key = skin_key(skin);
+            if (key && !key_known(key) && n_player_keys < 32) player_keys[n_player_keys++] = key;
+            return 1;
+        }
+        if (!ctl_is_avatar(ctl)) return 0;
+        uint64_t key = skin_key(skin);
+        return key && key_known(key);   // a copy of the avatar built for a cutscene
+    }
+    return 0;
+}
+// The skin object the palette builder serves belongs to the player's own model (on foot, in a cockpit, or its copy in a cutscene). *female: 1 a female model, 0 a male one, -1 not known.
+int avatar_beard_player_skin(uint64_t skin, int *female) {   // one answer per skin for a tenth of a second (a yes for a second): the palette builder asks for every bone of every model
+    static struct { uint64_t skin; unsigned tick; int res, female; } memo[1024];
+    unsigned now = (unsigned)frame_step_ticks();
+    unsigned slot = (unsigned)(((skin >> 4) * 0x9E3779B1u) >> 22) & 1023;
+    if (memo[slot].skin == skin && (int)(now - memo[slot].tick) < (memo[slot].res ? 60 : 6)) { *female = memo[slot].female; return memo[slot].res; }
+    int f = -1, r = player_skin_body(skin, &f);
+    memo[slot].skin = skin; memo[slot].tick = now; memo[slot].res = r; memo[slot].female = f;
+    *female = f;
+    return r;
+}
+static volatile int pm_lock;   // model_is_players is asked by the component hook (the game's thread) and by the palette builder's hook (another thread)
+static int model_is_players(uint64_t ctl) {
+    while (__atomic_exchange_n(&pm_lock, 1, __ATOMIC_ACQUIRE)) {}
+    int v = model_is_players_body(ctl);
+    __atomic_store_n(&pm_lock, 0, __ATOMIC_RELEASE);
+    return v;
 }
 static void component_body(Cpu *c);
 void avatar_beard_component(Cpu *c) { uint64_t t0 = bperf_begin(); component_body(c); bperf_end(PF_COMPONENT, t0); }

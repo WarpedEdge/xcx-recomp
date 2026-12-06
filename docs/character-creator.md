@@ -2,7 +2,7 @@
 
 How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle of a gender on every face of that gender, the other gender's hairs and the story characters' on pages, a fit of hairs cut for another head, the Modify row, and the category list with 8 rows. Facial hair is in [character-creator-beards.md](character-creator-beards.md). [game-data-tables.md](game-data-tables.md) explains how the game's tables are read.
 
-Status: the tables and code were read for the 2.0.0 `main`. The hooks (`recomp/avatar_hair.py`, `recomp/avatar_beard.py`, built with `gen.py --avatar-hair-hook`) are for the 2.0.0 `main` only and were checked in the game on Linux, by scripted input and by hand. Nothing was run on Windows or with a real pad. The choice shows in the creator only, not yet in the field.
+Status: the tables and code were read for the 2.0.0 `main`. The hooks (`recomp/avatar_hair.py`, `recomp/avatar_beard.py`, built with `gen.py --avatar-hair-hook`) are for the 2.0.0 `main` only and were checked in the game on Linux, by scripted input and by hand. Nothing was run on Windows or with a real pad. The fit of another gender's hair also applies to the player's own avatar in the field (see "Fit in the field").
 
 ## How the game builds the list
 
@@ -59,6 +59,18 @@ A hair model keeps one inverse-bind matrix per skin bone (4x4, translation in th
 - On top, a hair cut for the other gender is scaled and lifted about the wearer's head joint: female hair on a male head x1.1 and 1 cm up (`tune_m`), with the scalp cap's bone at x1.06 and 2.8 cm back and the side locks' bones 4.3 cm back (`tune_cm`, `tune_sm`); male hair on a female head not at all. The female hairs of the faces 12 and 13 (rows 98 to 113) leave a bare patch on the crown on every other female face, with the fit on or off (the game's own cut), so while one of them is under the cursor the other female faces take x1.1 and 1 cm up (`cap_fix_wanted`).
 - A model is a hair, not a head, when it has no `FC_face` bone (a long fringe lists a few other `FC_` bones). `XCX_HAIR_FIT=0` turns the fit off.
 
+### Fit in the field (`avatar_hair_ibind`, `avatar_beard_player_skin`)
+
+The palette builder's hook serves every skin of every model in the field, so it first asks `avatar_beard_player_skin` (`runtime/avatar_beard.c`) whether the skin belongs to the player's own model, and returns for any other. Only then the creator's fit runs, with the wearer's skeleton and gender taken from the player's model instead of the creator's face, and none of the creator's own state (the page, the cursor's hairstyle, the Modify values: the field has the gender-level fit only).
+
+Which skin is the player's: nothing points from a skin to its model. The model controller's loop (`main+0x32c8a4`, the hook of the facial-hair doc) notes the controllers it ran for in a ring of 16. A controller keeps its parts as 16 byte entries from `+0x190` (seven); a part keeps 0x180 byte slots from `+0xb0` whose first word points to a unit that holds the skin at `+0x3e0`. A skin is looked up in the ring this way (a few hundred reads, kept per skin for a tenth of a second, a yes for a second). The controller must be an avatar's (flags at `+0x2bc`: bits `0xc` male, `0x14` female; other models such as villagers have `0x4`) and the player's own: its holder record (`model_is_players`, facial-hair doc) names it `myAvatar` or `cockpit_myAvatar`. The wearer's gender is the flag too.
+
+A cutscene builds its own copy of the avatar (flags the same, loop dirty word `0x4`) that has no holder record, and that copy is what the camera shows in the opening scenes. It is the player's when its hair skin's bone table (the inverse binds and bone names, which differ between hair files) equals the table of a hair skin of the player's own model seen earlier (`skin_key`, `player_keys`). Elma and the other story characters have other hair files and are left alone.
+
+The holder search reads one word per 4 KiB block of the game's memory pool: every holder record seen lies at offset `0xb28` of such a block, below `0x400000000` of the alias region. The mapped GPU memory above that line is remapped by the graphics code while the game runs, and a read there from the palette builder's thread crashed the host. A skin whose bone table is not fully readable (a model being built or freed) is skipped (`bone_table_ok`).
+
+Checked from a new game with a female hair picked on the Hair tab's second page, by script (name entry confirmed by a local test aid): the hair on the player in the opening cutscene sits on the head with no bare scalp, 6 of 6 runs in the last build; before, the same hair left a flat grey patch on the crown. Not checked: a female player, a Skell cockpit, a hair of the story characters, a hired avatar that wears the player's hair.
+
 What is left: male crops and buzz cuts on a female head show skin where a male head shows stubble (rows 26, 33, 44 to 46, 49, 50, 53, 54 and 56: the hair's own scalp shading is missing, a bind cannot supply it); the buzz cuts (rows 34, 47, 55) show a sparkle over the scalp on every head, a NaN through the shader's `FMax` that is fixed in a separate change.
 
 ### Start values from hand fits (`runtime/avatar_hair_fits.inc`)
@@ -97,6 +109,6 @@ Test drivers (a creator review that photographs every hairstyle on every page, t
 
 ## Open
 
-- Not checked: Windows, a real pad, the field's avatar editing, what a build without the hooks does with a `ResourceID` that is not in the face's list when the creator opens (the model loads; the grid's check mark was not observed).
+- Not checked: Windows, a real pad, the field's avatar editing (the fit in the field is checked in the opening cutscene only), what a build without the hooks does with a `ResourceID` that is not in the face's list when the creator opens (the model loads; the grid's check mark was not observed).
 - The grid's check mark stays on the worn hairstyle's position even when that hairstyle is not on the page shown; clearing it through `grid+0x870`, `grid+8` and `ui+0x70c` did not remove it.
 - Start values exist for the male hairs on faces 0 to 2 only; every other face and the female wearer start from the gender-level fit.

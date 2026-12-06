@@ -59,3 +59,6 @@ double *avatar_beard_fit_values(void);                // the target's [change of
 void avatar_beard_fit_title(char *out, size_t cap);   // "Beard 3"
 void avatar_beard_fit_changed(void);                  // a value changed: the vertices move now, the values are written to <profile>/facial-hair-fit.txt a moment later
 int avatar_beard_fit_ready(void);                     // the head's vertex stream was found in memory (the style moves with the values)
+
+// The skin object the palette builder serves belongs to the player's own model in the field (on foot or in a cockpit). *female: 1 a female head, 0 a male one, -1 not known.
+int avatar_beard_player_skin(uint64_t skin, int *female);

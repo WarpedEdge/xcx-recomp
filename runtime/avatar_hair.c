@@ -1514,7 +1514,7 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
 // differs from the one of the wearer's own skeleton (same bone name, the creator face's gender) is replaced by the wearer's, so a hair made for
 // the other gender (or another head) is placed as if it were made for this one. Per bone the answer is cached by element address and checked
 // against the file's matrix, so a reused address is decided again.
-typedef struct { uint64_t elem; RigW *rw; float orig[16]; float fix[16]; uint8_t state; uint32_t gen; uint32_t key, sgen; } IbCache;   // state 1 keep, 2 replace
+typedef struct { uint64_t elem; RigW *rw; float orig[16]; float fix[16]; uint8_t state, fld; uint32_t gen; uint32_t key, sgen; } IbCache;   // state 1 keep, 2 replace; fld: decided for the player's model in the field
 static IbCache ibc[8192];
 
 // A transform of the model about a pivot: scale, then a tilt about the left/right axis (degrees), then a shift (metres), as the matrix of an affine map.
@@ -1647,23 +1647,57 @@ int avatar_hair_listbar(float *pos, float *len) {
     return 1;
 }
 
+// Whether the guest range is committed and readable: the field's skins include models the game is building or freeing, whose bone tables may point at memory that is gone.
+static int mem_ok(uint64_t a, uint64_t n) {
+    uint64_t end;
+    int st = plat_mem_state(a, a + n, &end);
+    return (st == PLAT_PROT_RW || st == PLAT_PROT_READ) && end >= a + n;
+}
+// A bone table (elements of 0xb8 bytes, the first word the file offset of the bone's name) whose elements and names can all be read.
+static int bone_table_ok(uint64_t tbl, uint64_t elem) {
+    if (!tbl || !mem_ok(tbl, 0xb8)) return 0;
+    uint32_t eo = LD32(elem);
+    if (!mem_ok(elem, 4) || eo > 0x8000 || !mem_ok(tbl + eo, 24)) return 0;
+    for (int k = 0; k < 80; k++) {
+        uint64_t el = tbl + 0xb8ull * (uint64_t)k;
+        if (!mem_ok(el, 4)) return 0;
+        uint32_t off = LD32(el);
+        if (!off || off > 0x8000) break;
+        if (!mem_ok(tbl + off, 24) || !mem_ok(el, 0xb8)) return 0;
+    }
+    return 1;
+}
 void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
     static int mode = -1;
     if (mode < 0) { const char *v = cfg_get("XCX_HAIR_FIT"); mode = !v || strcmp(v, "0"); }   // on unless XCX_HAIR_FIT=0
-    if (!mode || cur_face > 13 || !cur_grid || !creator_up()) return;
-    RigW *wr = sex_rw[cur_face >= 7];
-    if (!wr) return;
-    int capfix = cap_fix_wanted();
+    if (!mode) return;
+    int up = creator_up();
+    if (up && (cur_face > 13 || !cur_grid)) return;
+    // Not the creator: the player's own avatar in the field (on foot, in a cockpit, in a cutscene) is fitted like the creator's avatar; any other model is left alone.
+    // fld: the wearer's skeleton (wr) and gender (fem) come from the player's model instead of the creator's face, and the creator's own state (the page, the cursor's
+    // hairstyle, the Modify values) does not apply.
+    int fld = !up, fem = fld ? 0 : cur_face >= 7;
+    RigW *wr = fld ? NULL : sex_rw[fem];
+    if (!fld && !wr) return;
+    if (fld) {   // every skin of every model in the field passes here: only the player's own is looked at, and the answer is kept per skin for half a second
+        int pf = -1;
+        if (!avatar_beard_player_skin(self, &pf)) return;
+        fem = pf > 0;
+        wr = pf >= 0 ? sex_rw[fem] : NULL;
+        if (!wr) return;
+    }
+    int capfix = fld ? 0 : cap_fix_wanted();
     static int last_capfix;
     if (capfix != last_capfix) { last_capfix = capfix; ib_gen++; }   // the decisions of the bones are cached per bind: decide them again for the next hairstyle
     float now[16];
     memcpy(&now[0], &c->v[2], 16); memcpy(&now[4], &c->v[3], 16); memcpy(&now[8], &c->v[4], 16); memcpy(&now[12], &c->v[6], 16);
     IbCache *e = &ibc[(elem >> 4) & 8191];
-    if (e->elem != elem || e->rw != wr || e->gen != ib_gen || (e->key == mod_cur_key && e->sgen != sw_gen) || memcmp(e->orig, now, sizeof now)) {
-        e->elem = elem; e->rw = wr; e->state = 1; e->gen = ib_gen; e->key = mod_cur_key; e->sgen = sw_gen;   // the key the values belong to: when the cursor leaves this hairstyle its bones keep them
+    if (e->elem != elem || e->fld != fld || e->rw != wr || (!fld && e->key == mod_cur_key && e->sgen != sw_gen) || e->gen != ib_gen || memcmp(e->orig, now, sizeof now)) {
+        e->elem = elem; e->rw = wr; e->state = 1; e->gen = ib_gen; e->key = mod_cur_key; e->sgen = sw_gen; e->fld = (uint8_t)fld;   // the key the values belong to: when the cursor leaves this hairstyle its bones keep them
         memcpy(e->orig, now, sizeof now);
         uint64_t tbl = LD64(self + 0x130);
-        int hairm = tbl && is_hair_model(tbl);
+        int hairm = tbl && (!fld || bone_table_ok(tbl, elem)) && is_hair_model(tbl);
+        if (hairm && fld && test_key("XCX_BEARD_TRACE")) { static unsigned logs; if (logs++ < 40) rt_log("avatar hair: skin %#llx belongs to the player's model (%s model)", (unsigned long long)self, fem ? "female" : "male"); }
         if (hairm) {
             uint32_t hh = fnv_name(tbl, LD32(elem));
             int w = -1;
@@ -1700,12 +1734,12 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                 {
                     // a hair cut for the other gender (some bone of it sits at another height than in the wearer's skeleton): scale and
                     // lift it about the wearer's head joint, the whole hair alike so that its parts keep together
-                    const double *d = capfix ? tune_x : cur_face >= 7 ? tune_f : tune_m;
+                    const double *d = capfix ? tune_x : fem ? tune_f : tune_m;
                     double s = d[0], dy = d[1], dz = d[2];
                     int hw2 = -1;
                     uint32_t hj2 = fnv_name_of("JU_head");
                     for (int i = 0; i < wr->n; i++) if (wr->h[i] == hj2) { hw2 = i; break; }
-                    if (!capfix && cur_face < 7 && hh == hj2) { s = tune_cm[0]; dy = tune_cm[1]; dz = tune_cm[2]; }   // the scalp cap of a female hair on a male head: its edge is the ear-shaped notch
+                    if (!capfix && !fem && hh == hj2) { s = tune_cm[0]; dy = tune_cm[1]; dz = tune_cm[2]; }   // the scalp cap of a female hair on a male head: its edge is the ear-shaped notch
                     int root = 0;
                     int mg = -1;   // the Modify part of this bone: the scalp cap, or a strand bone by the letter after DJ_hair
                     {
@@ -1716,13 +1750,13 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                         if (hh == hj2) mg = MG_CAP;
                         else if (!strncmp(bn, "DJ_hair", 7)) mg = bn[7] == 'F' ? MG_FRONT : bn[7] == 'S' ? MG_SIDE : bn[7] == 'T' ? MG_TAIL : MG_REST;
                         if (mg == MG_SIDE) {   // the side locks' bones (DJ_hairSL..., DJ_hairSR...): a male head's ear sits further back than a female hair's cutout
-                            if (!capfix && cur_face < 7) { s = tune_sm[0]; dy = tune_sm[1]; dz = tune_sm[2]; }
+                            if (!capfix && !fem) { s = tune_sm[0]; dy = tune_sm[1]; dz = tune_sm[2]; }
                         }
                     }
-                    if (mg > MG_ALL) { seen_cnt[mg]++; if (root) seen_root++; else seen_acc |= 1u << mg; }   // the bare root bone "DJ_hair" is no strand: it does not make an "Other strands" part
+                    if (!fld && mg > MG_ALL) { seen_cnt[mg]++; if (root) seen_root++; else seen_acc |= 1u << mg; }   // the bare root bone "DJ_hair" is no strand: it does not make an "Other strands" part
                     // the fit's own tuning is for a hair cut for the other gender; a hair of the wearer's own gender starts from nothing (and takes the player's changes alike)
-                    int cross = page == 1 || capfix || other_gender_hair(tbl, wr);
-                    mod_cross = cross;
+                    int cross = (!fld && page == 1) || capfix || other_gender_hair(tbl, wr);
+                    if (!fld) mod_cross = cross;
                     if (!cross) { s = 1.0; dy = dz = 0.0; }
                     // A hair of the wearer's own gender keeps the bind of its own model: its bones were placed by the artists against the hair's own pose (the front bones of a
                     // default hair sit a centimetre off the shared skeleton's, on purpose). Taking the wearer's bind for any bone further than 2 mm off moved the bangs and
@@ -1732,7 +1766,7 @@ void avatar_hair_ibind(Cpu *c, uint64_t self, uint64_t elem) {
                     // the middle of the skull, a strand part's (front, sides, tails, others) about its own root, so that a part grows from where it is rooted instead of flying away
                     // from the head. One transform per level, applied to the bone's bind (v -> part -> whole hair -> fit).
                     double ms = 1.0, mdx = 0.0, mdy = 0.0, mdz = 0.0, mtilt = 0.0, gs = 1.0, gdx = 0.0, gdy = 0.0, gdz = 0.0, gtilt = 0.0;
-                    if (mod_any) {   // the player's changes (Modify): the whole hair's, then the part's
+                    if (!fld && mod_any) {   // the player's changes (Modify): the whole hair's, then the part's
                         ms = 1.0 + mvc(MG_ALL, MP_SCALE); mdx = mvc(MG_ALL, MP_X); mdy = mvc(MG_ALL, MP_Y); mdz = mvc(MG_ALL, MP_Z); mtilt = mvc(MG_ALL, MP_TILT);
                         if (mg == MG_CAP) { ms *= 1.0 + mvc(mg, MP_SCALE); mdx += mvc(mg, MP_X); mdy += mvc(mg, MP_Y); mdz += mvc(mg, MP_Z); mtilt += mvc(mg, MP_TILT); }
                         else if (mg > MG_CAP) { gs = 1.0 + mvc(mg, MP_SCALE); gdx = mvc(mg, MP_X); gdy = mvc(mg, MP_Y); gdz = mvc(mg, MP_Z); gtilt = mvc(mg, MP_TILT); }
