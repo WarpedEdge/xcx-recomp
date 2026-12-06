@@ -77,7 +77,7 @@ What is left: male crops and buzz cuts on a female head show skin where a male h
 
 ### Start values from hand fits (`runtime/avatar_hair_fits.inc`)
 
-The male hairs of other faces were fitted by hand on face 0 with the Modify window and apply to the faces 0 to 2 (presets 1 to 6) as the start values of each hairstyle, except the eight a face was made with. Each entry has a face mask, and the first entry whose key (`row * 2 + 1` for a female wearer, else `row * 2`) and face match is used, so a refinement for some faces goes in front. The window shows the start values as scale 1.0 and no shift, and the player's changes come on top (`mvc`). Faces 3 to 6 and female wearers have none yet. They apply to the hairstyle under the cursor in the creator; a hairstyle worn in the field has only the gender-level fit.
+The male hairs of other faces were fitted by hand on face 0 with the Modify window and apply to the faces 0 to 2 (presets 1 to 6) as the start values of each hairstyle, except the eight a face was made with. Each entry has a face mask, and the first entry whose key (`row * 2 + 1` for a female wearer, else `row * 2`) and face match is used, so a refinement for some faces goes in front. The window shows the start values as scale 1.0 and no shift, and the player's changes come on top (`mvc`). The male story characters' rows (114, 116 to 119, 121, 123) needed none on face 0: they sit on the head as cut, and rows 115, 120 and 122 are the bald, receding and high-forehead designs of their characters, not fit faults. Faces 3 to 6 and female wearers have none yet. They apply to the hairstyle under the cursor in the creator; a hairstyle worn in the field has only the gender-level fit.
 
 ## Modify: fitting a hair by hand
 
