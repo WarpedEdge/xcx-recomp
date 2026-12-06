@@ -156,7 +156,6 @@ static void build_default(void) {
     n_extra = 0;
     for (uint32_t row = 1; row <= 141 && n_extra < MAX_EXTRA; row++) {
         if (row == 115 || row == 120 || row == 122) continue;
-        if (row >= NPC_FIRST && row <= NPC_LAST) continue;   // the story characters' rows have no name and no icon: XCX_HAIR_EXTRA can still list them
         extra[n_extra].faces = 0x3fffu;   // every hairstyle on every face: one list (avatar_hair_items puts the wearer's gender first)
         extra[n_extra].row = row;
         extra[n_extra].logged = 0;
