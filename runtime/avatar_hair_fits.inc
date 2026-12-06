@@ -102,5 +102,12 @@ static const struct { uint32_t key; uint16_t faces; double v[MG_N][MP_N]; } mod_
     {111, 0x3f80, {{0.16, 0, 0.004, 0.012, -4}, {0}, {0}, {0}, {0}, {0}}},   // hair 55: cornrows; the forehead of the female head is higher and further forward, so the braids need to start there (tilted the other way from the other rows, a little up)
     {113, 0x3f80, {{0.07, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 56
     // ---- end of the female-wearer block ----
+    // ---- Story characters' hairstyles, male rows 114 to 123 (checked on face 0, the first male preset; the block of the female rows and the block of the
+    // ---- other gender's X-marked rows are separate) ----
+    // Rows 114, 116, 117, 118, 119, 121 and 123 sit on the head as they are: the scalp is covered, nothing floats or clips through the skull, front, sides and
+    // back look like the story character's own hair (row 119 against the native Frye), so they have no entry and start from no change.
+    // Rows 115, 120 and 122 are no fit problem: the hair is the story character's own bald, receding or high-forehead design (row 122 is a clean bald scalp, row 120
+    // keeps only dark hair at the back and sides, row 115 has a bare forehead under long spikes) and its bind is decided as the wearer's own gender.
+    // ---- end of the story rows 114 to 123 ----
     {0xffffffffu, 0, {{0}}},
 };
