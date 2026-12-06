@@ -19,7 +19,6 @@ style of the head models made by tools/beard_mod.py, and pick which style the av
                  a style item of the Mustache or Beard grid is drawn from the hair icon sheet (kind 0)
   main+0x546aec  entry: the icon cell of an icon id (struct {u32 id, u16 kind} in x0); a style item's virtual id answers the cell its picture is painted on
 """
-import os
 import avatar_hair
 
 WORDS = {0x962e24: 0xf9400808,   # ldr x8, [x0, #0x10]: the setter of a component's float
@@ -73,17 +72,17 @@ def after(mod, address):
     """C to run after the instruction at address (in the generated function that holds it), or None."""
     offset = address - mod.base
     if offset in (0x76e204, 0x76e3f4):   # x9 = begin, x8 = end of the id vector at sp+24
-        return f'x8 = x9 + 4ull * avatar_beard_count(x19, {7 if offset == 0x76e204 else 8}, (uint32_t)((x8 - x9) >> 2));'
+        return f'c->x[8] = c->x[9] + 4ull * avatar_beard_count(c->x[19], {7 if offset == 0x76e204 else 8}, (uint32_t)((c->x[8] - c->x[9]) >> 2));'
     if offset in (0x76e26c, 0x76e45c):   # w26 = the item's index, the id of an item the vector has none for
-        return f'c->x[26] = avatar_beard_item(x19, {7 if offset == 0x76e26c else 8}, (uint32_t)c->x[22], (uint32_t)c->x[26], c->sp + 24);'
+        return f'c->x[26] = avatar_beard_item(c->x[19], {7 if offset == 0x76e26c else 8}, (uint32_t)c->x[22], (uint32_t)c->x[26], c->sp + 24);'
     if offset == 0x778d3c:
-        return 'avatar_beard_pick(x19, 1, (uint32_t)x20);'
+        return 'avatar_beard_pick(c->x[19], 1, (uint32_t)c->x[20]);'
     if offset == 0x778d78:
-        return 'avatar_beard_pick(x19, 0, (uint32_t)x20);'
+        return 'avatar_beard_pick(c->x[19], 0, (uint32_t)c->x[20]);'
     if offset == 0x76a000:
-        return 'avatar_beard_loaded(x20, x19);'
+        return 'avatar_beard_loaded(c->x[20], c->x[19]);'
     if offset in (0x76e230, 0x76e420):   # the item's id is final here (w26): a style item gets its virtual id (native icons), whether or not the game's id vector had the entry
-        return f'c->x[26] = avatar_beard_id(x19, {7 if offset == 0x76e230 else 8}, (uint32_t)c->x[22], (uint32_t)c->x[26]);'
+        return f'c->x[26] = avatar_beard_id(c->x[19], {7 if offset == 0x76e230 else 8}, (uint32_t)c->x[22], (uint32_t)c->x[26]);'
     if offset == 0x5ac3d0:   # x10 = the item's kind, x23 = the item array, x24 = the item's index; x22 = the icon kind just loaded
         return 'c->x[22] = avatar_beard_iconkind((uint32_t)c->x[10], c->x[23] + (uint64_t)(int64_t)(int32_t)c->x[24] * 12, (uint32_t)c->x[22]);'
     return None

@@ -682,6 +682,7 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         one[strlen(one) + 1] = 0;
         return (uint64_t)(uintptr_t)one;
     }
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;   // no mod installed: nothing below can claim a file
     if (is_table(one)) {
         // A data table is claimed only once there is a file to serve for it: the merge (or the reuse of one made
         // before) runs here, before the game is told to open its rom:/ path. When nothing can be served (the profile

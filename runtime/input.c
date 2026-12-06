@@ -128,24 +128,9 @@ static void script_load(void) {
     rt_log("input: script %s, %d events", path, script_n);
 }
 
-// Input pressed by the runtime itself (runtime/avatar_hair.c: the creator's page switch and the hairstyle review): input_inject ORs
-// buttons into the game's input for a number of 60 Hz ticks. input_last_buttons is what the game's last poll returned (stick
-// directions included), for code that reacts to a press without polling.
-static volatile uint64_t inj_bits, inj_until, last_buttons;
-void input_inject(uint64_t bits, uint32_t ticks) {
-    __atomic_store_n(&inj_bits, bits, __ATOMIC_RELAXED);
-    __atomic_store_n(&inj_until, frame_step_ticks() + ticks, __ATOMIC_RELEASE);
-}
-static volatile int32_t inj_rx, inj_ry;
-static volatile uint64_t inj_stick_until;
-void input_inject_rstick(int32_t x, int32_t y, uint32_t ticks) {   // the right stick, for the hairstyle review's turn of the model
-    __atomic_store_n(&inj_rx, x, __ATOMIC_RELAXED); __atomic_store_n(&inj_ry, y, __ATOMIC_RELAXED);
-    __atomic_store_n(&inj_stick_until, frame_step_ticks() + ticks, __ATOMIC_RELEASE);
-}
+// What the game's last poll returned (stick directions included), for code that reacts to a press without polling (runtime/avatar_hair.c).
+static volatile uint64_t last_buttons;
 uint64_t input_last_buttons(void) { return __atomic_load_n(&last_buttons, __ATOMIC_RELAXED); }
-static void inject_apply(uint64_t *b) {
-    if (frame_step_ticks() < __atomic_load_n(&inj_until, __ATOMIC_ACQUIRE)) *b |= __atomic_load_n(&inj_bits, __ATOMIC_RELAXED);
-}
 
 // Test hook (ui/menu.cpp, the plan's "scriptdone" line): 1 once every untimed XCX_INPUT_SCRIPT event has ended,
 // or there is no script. Timed (@ms) events belong to the world clock and don't count.
@@ -703,8 +688,6 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
                glyph_intent.source == GLYPH_SOURCE_PAD ? "controller" : glyph_intent.source == GLYPH_SOURCE_KEYBOARD ? "keyboard/mouse" : "none",
                glyph_family);
     script_apply(&b, sl, sr);
-    inject_apply(&b);
-    if (frame_step_ticks() < __atomic_load_n(&inj_stick_until, __ATOMIC_ACQUIRE)) { sr[0] = __atomic_load_n(&inj_rx, __ATOMIC_RELAXED); sr[1] = __atomic_load_n(&inj_ry, __ATOMIC_RELAXED); }
     rec_apply(b, sl, sr);
     // L+R+ZL+ZR held for a second ask whether to quit, over the game or the open menu (before the menu's gate, which
     // empties the pad while the menu is open). A switched-on cheat that acts on the four buttons (Custom Augments)
