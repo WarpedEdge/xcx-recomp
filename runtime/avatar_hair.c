@@ -489,12 +489,12 @@ static uint32_t ov_gen = 1;
 // below); only these two textures are painted.
 static const uint64_t sheet_hash[2] = {0x51de74fc5fa76839ull, 0xc542aeaf3f7ce8daull};
 
-// Rows of ITM_AvatarHairList that still do not sit right (docs/character-creator.md, "Fit of other-gender hair"): the scalp cap of a hair cut for
-// the other gender is inside the skull and shows a bare patch. They get an X on their icon so a hair that looks wrong without one is a fit
-// that did not apply. The buzz cuts show bare scalp with a sparkle on every head, the game's own glitch.
+// Rows of ITM_AvatarHairList that still do not sit right get an X on their icon, so that a hair that looks wrong without one is a fit that did not apply.
+// None are left: the male crops and buzz cuts that carried one on a female head (rows 26, 33, 34, 44 to 47, 49, 50, 53 to 56) got start values
+// for the female faces (runtime/avatar_hair_fits.inc, the block "Male hairs on a female wearer"). The lists stay so that a row can be marked again.
 static const uint8_t bad_female_on_male[] = {0};   // none: since the fix for hairs with bangs every female hair fits a male head
-static const uint8_t bad_male_on_female[] = {26, 33, 44, 45, 46, 49, 50, 53, 54, 56};   // the hair's own scalp shading is missing: skin shows where a male head shows stubble
-static const uint8_t bad_buzz[] = {34, 47, 55};
+static const uint8_t bad_male_on_female[] = {0};   // none: see above
+static const uint8_t bad_buzz[] = {0};
 
 // The two presets of the creator's first screen (numbered 1 to 14 in the order of its grid, per gender) that share each face (docs/character-creator.md): the
 // first one's number, the second is the next.

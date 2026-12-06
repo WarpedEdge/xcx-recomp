@@ -84,5 +84,23 @@ static const struct { uint32_t key; uint16_t faces; double v[MG_N][MP_N]; } mod_
     {268, 0x7, {{0, 0, -0.008, 0, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 134 (grid row 15, item 1), male wearer
     {270, 0x7, {{0.03, 0, -0.006, -0.002, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 135 (grid row 15, item 2), male wearer
     {272, 0x7, {{-0.02, 0, -0.022, 0, -2}, {0}, {0}, {0}, {0}, {0}}},   // hair 136 (grid row 15, item 3), male wearer
+    // ---- Male hairs on a female wearer (key = row * 2 + 1, faces 0x3f80 = the female faces 7 to 13), the rows that carried an X ----
+    // Found with pictures from the front, sides and back on face 7 (female preset 1) and looked at on faces 8, 10 and 12, against the same hair on male face 0.
+    // The female skull is wider and sticks out further at the front than the male one, so the hair's stubble layer sat inside it: these hairs are made
+    // larger (scale), a little lower (up / down) and forward (back / forward). Rows 34, 47 and 56 are the short cuts, 55 is a braided one.
+    {105, 0x3f80, {{0.07, 0, -0.02, 0.01, 4}, {0}, {0}, {0}, {0}, {0}}},   // hair 26
+    {67, 0x3f80, {{0.12, 0, -0.012, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 33
+    {69, 0x3f80, {{0.10, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 34
+    {89, 0x3f80, {{0.09, 0, -0.014, 0.008, -2}, {0}, {0}, {0}, {0}, {0}}},   // hair 44
+    {91, 0x3f80, {{0.09, 0, -0.014, 0.01, -1}, {0}, {0}, {0}, {0}, {0}}},   // hair 45
+    {93, 0x3f80, {{0.05, 0, -0.012, 0.006, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 46
+    {95, 0x3f80, {{0.08, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 47
+    {99, 0x3f80, {{0.14, 0, 0.002, 0.012, 3}, {0}, {0}, {0}, {0}, {0}}},   // hair 49
+    {101, 0x3f80, {{0.13, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 50
+    {107, 0x3f80, {{0.13, 0, 0, 0.004, 1}, {0}, {0}, {0}, {0}, {0}}},   // hair 53
+    {109, 0x3f80, {{0.14, 0, 0, 0.008, 3}, {0}, {0}, {0}, {0}, {0}}},   // hair 54
+    {111, 0x3f80, {{0.16, 0, 0.004, 0.012, -4}, {0}, {0}, {0}, {0}, {0}}},   // hair 55: cornrows; the forehead of the female head is higher and further forward, so the braids need to start there (tilted the other way from the other rows, a little up)
+    {113, 0x3f80, {{0.07, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 56
+    // ---- end of the female-wearer block ----
     {0xffffffffu, 0, {{0}}},
 };
