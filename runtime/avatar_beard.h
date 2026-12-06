@@ -59,3 +59,7 @@ double *avatar_beard_fit_values(void);                // the target's [change of
 void avatar_beard_fit_title(char *out, size_t cap);   // "Beard 3"
 void avatar_beard_fit_changed(void);                  // a value changed: the vertices move now, the values are written to <profile>/facial-hair-fit.txt a moment later
 int avatar_beard_fit_ready(void);                     // the head's vertex stream was found in memory (the style moves with the values)
+
+// Once per presented frame (runtime/boot.c rt_frame_presented): the fit of the player's own facial hair in the field. The component hook publishes the player's model and
+// its picks; this finds the head's vertex stream and puts the creator's fit values (facial-hair-fit.txt) on the picked styles, and again after the model was built anew.
+void avatar_beard_field_update(void);

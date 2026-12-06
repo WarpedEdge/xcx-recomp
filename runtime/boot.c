@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "achievements.h"
+#include "avatar_beard.h"
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
@@ -445,6 +446,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_day_length_update();
     rt_dawn_dusk_update();
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
+    avatar_beard_field_update();   // the player's facial hair in the field takes the creator's fit (runtime/avatar_beard.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {
         quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here
