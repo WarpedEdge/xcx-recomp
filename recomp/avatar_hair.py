@@ -28,6 +28,7 @@ base face. Every caller of that reader compares the result with the face. The bu
   main+0x76dd5c  after `ldp x20, x19, [sp, #0x140]` (the list widget's layout call has returned): with the 8-row layouts
                  runtime/creator_layout.c adds to the list's file, play lay06 or lay07 and draw the row outside the 7-row window into mc_List08 (avatar_hair_listlay)
   main+0x5ad3f0  entry: the list widget's destructor; the row data built for mc_List08 is destroyed with it
+  main+0x778c10  after `str w20, [x19, #0x70c]` in the pick handler (main+0x778b90): the row just picked (x21) is the worn hairstyle (avatar_hair_picked)
 The rows come from runtime/avatar_hair.c.
 """
 
@@ -48,6 +49,7 @@ CATS = 0x76dd54
 TEXT = 0x917160
 LISTLAY = 0x76dd5c
 LISTFREE = 0x5ad3f0
+PICK = 0x778c10
 WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
          ICONID: 0xb9400008,      # the same, in the IconID reader
          ITEMS_DONE: 0xb9470e61,  # ldr w1, [x19, #0x70c]: the grid's items are built; the current hairstyle's position goes to the widget
@@ -55,6 +57,7 @@ WORDS = {GETTER: 0xb9400008,      # ldr w8, [x0]: the row id of the handle in x0
          SETCURSOR: 0xa9bd7bfd,   # stp x29, x30, [sp, #-48]!
          LISTLAY: 0xa9544ff4,     # ldp x20, x19, [sp, #0x140]: the first instruction after the list widget's layout call
          TEXT: 0xa9be7bfd,        # stp x29, x30, [sp, #-32]!: the text setter that takes a text table and a message id
+         PICK: 0xb9070e74,        # str w20, [x19, #0x70c]: the pick handler stores the grid's cursor position; x21 is the picked row
          LISTFREE: 0xa9bd7bfd,    # stp x29, x30, [sp, #-48]!: the list widget's destructor
          CATS: 0xb9470b61,        # ldr w1, [x27, #0x708]: the category cursor, the last instruction before the list widget's layout call
          IBIND: 0x3cc68126,       # ldur q6, [x9, #104]: the last load of a bone's inverse bind matrix in the palette builder
@@ -119,4 +122,6 @@ def after(mod, address):
         return 'c->x[1] = avatar_hair_cats(c->x[27], c->x[1]);'
     if offset == ITEMS_DONE:
         return 'c->x[1] = avatar_hair_items(c->x[19], c->x[1]);'
+    if offset == PICK:
+        return 'avatar_hair_picked(c->x[19], (uint32_t)c->x[21]);'
     return None
