@@ -21,7 +21,7 @@
 #include <math.h>
 
 #define MAX_EXTRA 256
-#define PLACEHOLDER_ICON 1   // the first hair icon, for a story character's row that has no colour
+#define PLACEHOLDER_ICON 1   // the first hair icon, for a row that has no icon (the builder's answer of 0) and no story slot
 
 static struct { uint32_t faces, row; int logged; } extra[MAX_EXTRA];   // faces: bit mask, bit n = base face n
 static int n_extra, parsed;
@@ -200,12 +200,6 @@ static void parse(void) {
     if (n_extra) rt_log("avatar hair: %d extra hairstyle rows", n_extra);
 }
 
-// ---- the story characters' rows: no icon, so a solid colour on an icon cell that this face's list does not show
-
-typedef struct { uint32_t row; uint8_t icon, cell, r, g, b; } Npc;
-static Npc npc[16];
-static int n_npc;
-
 // IconNo (the cell of the icon sheet) of each IconID, rows of MNU_AvrIconHairList; 16 cells per sheet row
 static const uint8_t icon_no[129] = {
     0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
@@ -219,37 +213,41 @@ static const uint8_t palette[16][3] = {   // odd values only: a BC7 block's p-bi
     {1, 1, 255}, {127, 1, 255}, {255, 1, 191}, {255, 127, 191}, {255, 255, 255}, {127, 127, 127}, {127, 63, 1}, {1, 1, 1},
 };
 
+// ---- the story characters' rows: an icon of their own each
+//
+// ITM_AvatarHairList gives rows 114 to 132 no IconID, and every cell of both icon sheets is a creator hairstyle, so each of the 16 listed story rows (114, 116 to 119, 121, 123 to 132;
+// 115, 120 and 122 are left out of the list) gets a *slot* instead: a small square of cell 63, the one spare cell of the female sheet (the male sheet has five, 59 to 63). The game picks
+// the picture of an icon by its sprite index: the IconNo of the icon id (main+0x546aec) goes to the cell pane's sprite pane (main+0x5a8400 and main+0x700055fec0), which keeps it as
+// the pane's sprite index (u16 at +0x34c, clamped to the sprite count at +0x34e), and the pane's draw (main+0xa2aff4) looks the sprite up in a table of 28 byte entries of the layout file
+// (sprite index * 28; the entry's floats become the vertex record's texture coordinates, a scale and an offset into the sheet). The table is not built from the texture's size, so a taller
+// sheet would need every entry rewritten. Instead the story rows get virtual sprite indices (STORY_CELL0 and up, beyond the pane's count): the hook after the pane's read of its index
+// (avatar_hair_sprite_index) swaps in sprite 0 so the draw neither clamps the index nor reads past the table, and the hook after the record's last store (avatar_hair_sprite_uv) writes the slot's rectangle over it.
+// The game's own widgets draw, dim, frame and fade the icon as they do any other.
+//
+// A slot is a square of STORY_PITCH texels (6 BC7 blocks at level 0, 3 at level 1; both levels are painted) at (slot % 4, slot / 4) of the cell, so one cell holds 16. A slot gets one colour now
+// (story_paint); a real picture goes in the same square later (encode a STORY_PITCH x STORY_PITCH RGBA tile into its blocks as avatar_beard.c's cell_pic and bc7_fit do for the
+// facial-hair pictures). More room than one cell: the male sheet's cells 59 to 62 are free as well, but the facial-hair grids paint over them while they are on show.
+#define STORY_N 16
+#define STORY_ID 0x5000u        // the icon id the IconID reader answers for a story row: STORY_ID + its slot
+#define STORY_CELL0 0x7000u     // the virtual sprite index of slot 0
+#define STORY_CELL 63           // the sheet's cell that holds the slots (both sheets)
+#define STORY_PITCH 24          // texels of a slot's square
+static const uint8_t story_rows[STORY_N] = {114, 116, 117, 118, 119, 121, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132};
+static int story_slot(uint32_t row) {
+    for (int i = 0; i < STORY_N; i++) if (story_rows[i] == row) return i;
+    return -1;
+}
+// The slot's texture coordinates on the 1664 x 416 sheet, as the sprite table keeps them: a scale (u, v) then an offset (u, v). The rectangle is the square inset by a texel, so a
+// bilinear sample stays inside its own blocks.
+static void story_uv(int slot, float f[4]) {
+    float x = (float)((STORY_CELL % 16) * 104 + slot % 4 * STORY_PITCH + 1), y = (float)((STORY_CELL / 16) * 104 + slot / 4 * STORY_PITCH + 1), n = (float)(STORY_PITCH - 2);
+    f[0] = n / 1664.f; f[1] = n / 416.f; f[2] = x / 1664.f; f[3] = y / 416.f;
+}
+
 static int listed(uint32_t face, uint32_t row) {
     for (int i = 0; i < n_extra; i++)
         if (extra[i].row == row && face <= 13 && (extra[i].faces >> face & 1u)) return 1;
     return 0;
-}
-
-// The colours of face's list: one per story-character row it lists, on icon cells of hairstyles it does not list (the rows
-// of the faces of its gender that are not in its list). With the built-in list every creator hairstyle is listed, so
-// there is no free cell and no colour.
-static void assign_npc(uint32_t face) {
-    n_npc = 0;
-    if (face > 13) return;
-    int shown[14] = {0};
-    int lo = face < 7 ? 0 : 7, hi = face < 7 ? 7 : 14;
-    for (int s = lo; s < hi; s++)
-        shown[s] = (uint32_t)s == face || listed(face, fi[s].r0);
-    uint32_t donor[64];
-    int nd = 0;
-    for (int s = lo; s < hi; s++)
-        for (int r = 0; !shown[s] && r < fi[s].n && nd < 64; r++) donor[nd++] = (uint32_t)(fi[s].icon0 + r);
-    for (uint32_t row = NPC_FIRST; row <= NPC_LAST && n_npc < 16; row++) {
-        if (!listed(face, row)) continue;
-        if (n_npc >= nd) break;
-        Npc *p = &npc[n_npc];
-        p->row = row;
-        p->icon = (uint8_t)donor[n_npc];
-        p->cell = icon_no[p->icon];
-        const uint8_t *c = palette[n_npc % 16];
-        p->r = c[0], p->g = c[1], p->b = c[2];
-        n_npc++;
-    }
 }
 
 static uint64_t cur_builder;   // the hair list builder's object (list face at +0xbe0), noted at each build
@@ -273,7 +271,6 @@ void avatar_hair_face(uint64_t self, uint64_t face) {
     if ((uint32_t)face != cur_face) {
         rt_log("avatar hair: list built for face %u", (uint32_t)face);
         cur_face = (uint32_t)face;
-        assign_npc(cur_face);
         set_overlay(cur_face);
     }
     (void)self;
@@ -301,23 +298,52 @@ int avatar_hair_avt(Cpu *c) {
     return 0;
 }
 
-// The IconID reader: a story character's row answers with the icon of its colour's cell. c->x[0] points at the row's
-// handle (its first word is the row number).
+// The IconID reader: a story character's row answers with the icon id of its slot (STORY_ID + slot), which the cell lookup (avatar_hair_story_cell) turns into the slot's virtual
+// sprite index. c->x[0] points at the row's handle (its first word is the row number).
 int avatar_hair_iconid(Cpu *c) {
     if (avatar_beard_iconid(c)) return 1;   // a facial-hair style item's virtual row (native icons, runtime/avatar_beard.c)
-    if (!n_npc || cur_face > 13 || !creator_up()) return 0;
-    uint32_t row = LD32(c->x[0]);
-    for (int i = 0; i < n_npc; i++) {
-        if (npc[i].row != row) continue;
-        c->x[0] = npc[i].icon;
-        return 1;
-    }
-    return 0;
+    if (!n_extra || cur_face > 13 || !creator_up()) return 0;
+    int slot = story_slot(LD32(c->x[0]));
+    if (slot < 0) return 0;
+    c->x[0] = STORY_ID + (uint32_t)slot;
+    return 1;
 }
 
-// The instruction after the list builder's IconID answer: 0 (a row with no icon and no colour) becomes the first icon.
+// The cell lookup's answer for a story slot's icon id (called by avatar_beard_iconno, which owns the hook at main+0x546aec): the slot's virtual sprite index, or 0 when id is not one.
+uint32_t avatar_hair_story_cell(uint32_t id) {
+    return id >= STORY_ID && id < STORY_ID + STORY_N ? STORY_CELL0 + (id - STORY_ID) : 0;
+}
+
+// The instruction after the list builder's IconID answer: 0 (a row with no icon) becomes the first icon.
 uint64_t avatar_hair_icon(uint64_t icon) {
     return n_extra && (icon & 0xffff) == 0 ? PLACEHOLDER_ICON : icon;
+}
+
+// After the picture pane's read of its sprite index (main+0xa2aff4, `ldrh w9, [x0, #0x34c]`; the pane's count of sprites is the u16 at +0x34e): a story slot's virtual index would be
+// clamped to the last sprite (and the clamp is stored back into the pane), so the draw reads entry 0 instead and the pane keeps the virtual index; avatar_hair_sprite_uv puts the slot's
+// rectangle over what that read produced.
+uint64_t avatar_hair_sprite_index(uint64_t idx) {
+    return idx >= STORY_CELL0 && idx < STORY_CELL0 + STORY_N ? 0 : idx;
+}
+
+// After the draw's last store of the sprite's floats into the vertex record (main+0xa2b160; the record in x8, the pane in x0): a story slot's sprite index gets the slot's rectangle.
+void avatar_hair_sprite_uv(uint64_t rec, uint64_t pane) {
+    uint32_t idx = LD16(pane + 0x34c);
+    if (idx < STORY_CELL0 || idx >= STORY_CELL0 + STORY_N) {
+        static int trace = -1;
+        static uint64_t seen;
+        if (trace < 0) trace = test_key("XCX_HAIR_TRACE") != 0;
+        if (trace && idx < 64 && !(seen >> idx & 1)) {   // what the sprite table keeps for the real cells (to check story_uv's reading of it)
+            seen |= 1ull << idx;
+            float f[8];
+            memcpy(f, (const void *)(uintptr_t)rec, sizeof f);
+            rt_log("avatar hair: sprite %u of %u (pane %#llx) is %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f", idx, (unsigned)LD16(pane + 0x34e), (unsigned long long)pane, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+        }
+        return;
+    }
+    float f[4];
+    story_uv((int)(idx - STORY_CELL0), f);
+    memcpy((void *)(uintptr_t)(rec + 0x10), f, sizeof f);
 }
 
 // The creator's grid builds its own array of items, one 12-byte entry {u16 kind, u32 row, u16 flags} per listed row in row
@@ -459,11 +485,10 @@ void avatar_hair_picked(uint64_t ui, uint32_t row) {
 #define CELL_BLOCKS 26   // a cell is 104 texels, 26 BC7 blocks, at level 0
 
 static PlatMutex ov_lock = PLAT_MUTEX_INIT;
-static struct { uint8_t cell, r, g, b; } ov[16];   // solid colours on cells of the wearer's sheet (the rows of an XCX_HAIR_EXTRA list that have no icon)
 // Per icon sheet (0 male, 1 female; both are on show in the one list):
 static uint8_t ov_num[2][64];   // per icon cell, the first of the two presets the hairstyle belongs to (1 to 13; 0 none): painted as two numbers at the bottom left
 static uint8_t ov_bad[2][40];   // the cells of the hairstyles that still do not fit, marked with an X
-static int n_ov, n_bad[2], ov_sex = -1;
+static int n_bad[2];
 static uint32_t ov_gen = 1;
 // FNV-1a of level 0 of the male and the female icon sheet as the 2.0.0 game stores it (read from the game, see the log line
 // below); only these two textures are painted.
@@ -486,12 +511,8 @@ static int row_cell(uint32_t row) {   // the cell of a creator row's icon in its
     return -1;
 }
 
-// The overlay for the list of face: the cells of its story-character colours (an XCX_HAIR_EXTRA list), and, on each of the two icon sheets, the
-// hairstyles to mark and the preset numbers.
+// The overlay for the list of face: on each of the two icon sheets, the hairstyles to mark and the preset numbers.
 static void set_overlay(uint32_t face) {
-    typeof(ov) next;
-    int n = n_npc;
-    for (int k = 0; k < n && k < 16; k++) next[k].cell = npc[k].cell, next[k].r = npc[k].r, next[k].g = npc[k].g, next[k].b = npc[k].b;
     uint8_t bad[2][sizeof ov_bad[0]];
     int nb[2] = {0, 0};
     int wearer_male = face < 7;
@@ -508,13 +529,9 @@ static void set_overlay(uint32_t face) {
     for (int f = 0; f < 14; f++)
         for (int i = 0; i < fi[f].n; i++) { unsigned c = icon_no[fi[f].icon0 + i]; if (c < sizeof num[0]) num[f >= 7][c] = face_preset[f]; }
     plat_mutex_lock(&ov_lock);
-    if (n != n_ov || memcmp(next, ov, sizeof next[0] * (size_t)n) || ov_sex != (face > 6) || nb[0] != n_bad[0] || nb[1] != n_bad[1] || memcmp(bad[0], ov_bad[0], (size_t)nb[0]) ||
-        memcmp(bad[1], ov_bad[1], (size_t)nb[1]) || memcmp(num, ov_num, sizeof num)) {
+    if (nb[0] != n_bad[0] || nb[1] != n_bad[1] || memcmp(bad[0], ov_bad[0], (size_t)nb[0]) || memcmp(bad[1], ov_bad[1], (size_t)nb[1]) || memcmp(num, ov_num, sizeof num)) {
         memcpy(ov_num, num, sizeof num);
-        memcpy(ov, next, sizeof next[0] * (size_t)n);
-        n_ov = n;
         for (int sh = 0; sh < 2; sh++) { memcpy(ov_bad[sh], bad[sh], (size_t)nb[sh]); n_bad[sh] = nb[sh]; }
-        ov_sex = face > 6;
         ov_gen++;
     }
     plat_mutex_unlock(&ov_lock);
@@ -598,6 +615,17 @@ static void number_paint(uint8_t *dst, uint32_t rb, uint32_t x0, uint32_t y0, un
         }
 }
 
+// The story slots' squares (see "the story characters' rows"): each a block of STORY_PITCH / 4 BC7 blocks at level 0 (half of that at level 1), one colour for now.
+static void story_paint(uint8_t *dst, uint32_t rb, uint32_t rows, unsigned level) {
+    uint32_t cb = CELL_BLOCKS >> level, sb = (STORY_PITCH / 4) >> level;
+    uint32_t cx = (STORY_CELL % CELLS_PER_ROW) * cb, cy = (STORY_CELL / CELLS_PER_ROW) * cb;
+    if ((cx + cb) * 16 > rb || cy + cb > rows) return;
+    for (int k = 0; k < STORY_N; k++) {
+        uint32_t x0 = cx + (uint32_t)(k % 4) * sb, y0 = cy + (uint32_t)(k / 4) * sb;
+        for (uint32_t y = y0; y < y0 + sb; y++)
+            for (uint32_t x = x0; x < x0 + sb; x++) bc7_solid(dst + (size_t)y * rb + (size_t)x * 16, palette[k][0], palette[k][1], palette[k][2]);
+    }
+}
 // The cell of the worn hairstyle's icon on the male sheet (the Style row of the category list shows it): the UI's position word (+0x70c) is a position in the grid's order.
 // -1 when it is a female hairstyle (its cell is on the other sheet) or unknown.
 int avatar_hair_worn_cell(void) {
@@ -610,10 +638,8 @@ int avatar_hair_worn_cell(void) {
 uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned level, uint8_t *dst, uint32_t rb, uint32_t rows) {
     static __thread int sheet = -2;   // -2 not a hair icon sheet, 0 male, 1 female
     static __thread uint32_t gen;
-    static __thread int n;
-    static __thread typeof(ov) mine;
     static __thread uint8_t mybad[sizeof ov_bad[0]], mynum[sizeof ov_num[0]];
-    static __thread int sex, nbad;
+    static __thread int nbad;
     static __thread int small;       // 1 the Moustache icon sheet, 2 the Beard one (208 x 104, two cells; runtime/avatar_beard.c paints the row thumbnails)
     static __thread uint32_t sgen;
     if (level == 0) {
@@ -641,23 +667,14 @@ uint32_t avatar_icon_patch(uint32_t w, uint32_t h, int bpb, int bw, unsigned lev
         }
         if (sheet >= 0) {
             plat_mutex_lock(&ov_lock);
-            gen = ov_gen, n = n_ov, sex = ov_sex, nbad = n_bad[sheet];
-            memcpy(mine, ov, sizeof mine);
+            gen = ov_gen, nbad = n_bad[sheet];
             memcpy(mybad, ov_bad[sheet], sizeof mybad);
             memcpy(mynum, ov_num[sheet], sizeof mynum);
             plat_mutex_unlock(&ov_lock);
         }
     }
     if (sheet == -2) return 0;
-    if (level <= 1 && n && sheet == sex) {
-        uint32_t cb = CELL_BLOCKS >> level;
-        for (int k = 0; k < n; k++) {
-            uint32_t x0 = (mine[k].cell % CELLS_PER_ROW) * cb, y0 = (mine[k].cell / CELLS_PER_ROW) * cb;
-            if ((x0 + cb) * 16 > rb || y0 + cb > rows) continue;
-            for (uint32_t y = y0; y < y0 + cb; y++)
-                for (uint32_t x = x0; x < x0 + cb; x++) bc7_solid(dst + (size_t)y * rb + (size_t)x * 16, mine[k].r, mine[k].g, mine[k].b);
-        }
-    }
+    if (level <= 1) story_paint(dst, rb, rows, level);   // the story rows' slots, on both sheets (always: the rows can be listed on any face)
     if (level <= 1 && nbad) {
         uint32_t cb = CELL_BLOCKS >> level, nbk = level ? 4 : 7;
         for (int k = 0; k < nbad; k++) {
