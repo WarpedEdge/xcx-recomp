@@ -49,7 +49,9 @@ the paths live outside it:
   which writes nothing outside the install folder by default, the unpacked tarball keeps it in its own folder
   (`XCX-Setup/setup.json`), the AppImage keeps none (its folder is a read-only mount), and a repository checkout uses
   `$XDG_CONFIG_HOME/xcx-recomp/setup.json` (default `~/.config`). `XCX_SETUP_RECENT=<file>` names the file instead, on
-  any system: set it to make the AppImage remember.
+  any system: set it to make the AppImage remember. Under RecompLauncher (`RECOMPLAUNCHER=1` with
+  `RECOMPLAUNCHER_DATA` set) it is `setup.json` in the launcher's data folder for the game, on every system, so the
+  launcher keeps it with the game.
 - The install folder's `xcx-install.json` records `"paths"`, the files the last run named (`--game` as given, not what
   it resolved to; a run given only `--dest` keeps them). The CLI writes them, so a run from RecompLauncher or a script
   counts too, and picking another install folder in the window fills the empty fields from that folder.
@@ -138,7 +140,8 @@ Saves are never touched. The game uses a game-file mod's copy the next time it l
 start-up (the bdat tables) needs a restart.
 
 Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's
-save: [mod-state.md](mod-state.md).
+save: [mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate,
+rewards and rows in the survey panels: [regions.md](regions.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout. Both write
@@ -153,7 +156,9 @@ Setup's look (`installer/theme.py`) takes the colours of the F1 menu (`runtime/u
    `tools/extract.py`), the keys are new enough for the update, enough space is free on the target disk (about 36 GiB at the peak of a
    first install, 20 GiB after it), the CPU has at least x86-64-v2 (SSE4.2, POPCNT), a Vulkan 1.3 GPU exists. Each
    failure is one clear message. Without AVX2 (x86-64-v3) there is a warning instead: the game is then built for
-   x86-64-v2 and runs slower.
+   x86-64-v2 and runs slower. When any step below is going to change the install folder and that folder's game runs,
+   the run stops first with "close the game" (`steps.py`, `Check.game_closed`), on Linux too, where nothing locks a
+   running exe; a run with nothing to change goes on.
 2. **Extract** ExeFS and RomFS into the install folder and verify the hashes.
 3. **Lift** the ExeFS to C (`recomp/gen.py`, `recomp/patches-v121.txt` or `patches-v143.txt`) into a temp folder next
    to the installer.
@@ -190,7 +195,7 @@ Setup's look (`installer/theme.py`) takes the colours of the F1 menu (`runtime/u
    `xcx.ini` or `XCX_SHADER_CACHE` in the environment (which wins, as in the game), or `shader-cache` beside
    `xcx.exe`. A relative folder is taken from the folder of `xcx.exe`, in the game too, so a game started from another
    folder uses the same cache. Rebuild while the game runs
-   stops with "close the game first" on Windows; a read-only folder says so instead.
+   stops at Check with "close the game" (1.); a read-only folder says so instead.
 6. **DLSS** (the window's tick box, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
    `nvngx_dlss.dll` from NVIDIA's own DLSS SDK repository (github.com/NVIDIA/DLSS, a pinned tag, NVIDIA RTX SDK
    license) into the install folder and check its size and SHA-256 (`steps.py`, `Dlss`). The release does not ship
@@ -360,7 +365,9 @@ For a release:
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
-   game-derived, so it never runs on a runner. Its shader probes need a census: make one once, from the shaders a local
+   game-derived, so it never runs on a runner. It runs the probes, and `--probe-kernel` once more under each mitigation
+   `tools/mitigated_run.py` can force (Windows; one the PC cannot enforce, such as shadow
+   stacks without a CPU that has them, prints "not run here"). Its shader probes need a census: make one once, from the shaders a local
    2.0.0 build met in play (`build/upd/shader-programs.bin`). Download both packages from the draft, then:
 
    ```sh

@@ -118,6 +118,24 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_LIST_BUILTIN] = "Built-in cheats (%d)", [UI_CHEATS_LIST_FILES] = "Cheat files (%d)",
     [UI_CHEATS_CHEST_NOTE] = "\n\nA chest that holds a key item (a door key a mission needs, say) keeps the color "
                              "the game rolled for it, so key items still drop.",
+    [UI_CHEATS_CLASH_NOTE] = "\n\nOnly one of this cheat and %s can be on: they change the same game code, so the others "
+                             "would do nothing. Switching this one on switches them off.",
+    [UI_CHEATS_CLASH_MORE] = ", and %d more",
+    [UI_CHEATS_GROUP_CLASH] = "\n\nOther cheats change the same game code: %s. Picking a value here switches them off, "
+                              "and switching one of them on sets this row to Off.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
+                             "for none. The choice applies at once and stays after a restart.",
+    [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
+    [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
+    [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
+    [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
+    [UI_CHEATS_GROUP_CLASS_EXP] = "Multiplies the class rank EXP the party earns.",
+    [UI_CHEATS_GROUP_EXP] = "Multiplies the EXP the party earns. x0 gives none.",
+    [UI_CHEATS_GROUP_DAMAGE] = "Multiplies the damage the party deals. One-Hit Kill defeats an enemy with any hit.",
+    [UI_CHEATS_GROUP_ENEMY_STATS] = "Scales enemies' stats: x0.5 makes them weaker, x2 and x3 stronger.",
+    [UI_CHEATS_GROUP_CHESTS] = "Every enemy drops a chest of this color.",
+    [UI_CHEATS_GROUP_DROPS] = "Enemies drop only this kind of gear.",
+    [UI_CHEATS_GROUP_WEAPON_TYPE] = "Every ground weapon that drops is of this type.",
     [UI_SWKBD_GRID_HINT] = "Controller: %s selects a key, %s confirms, %s cancels. D-pad or left stick moves. %s: Backspace. %s: Delete. Hold %s: Shift. %s: Caps Lock. %s / %s: text cursor.",
     [UI_SWKBD_SHIFT] = "Caps Lock", [UI_SWKBD_MOMENTARY_SHIFT] = "Shift",
     [UI_SWKBD_PALETTE] = "Controller keyboard: Latin letters, digits and space. You can also type with your keyboard.",
@@ -151,6 +169,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OVERLAY_DESC] = "Frame rate in the top right corner. Full adds frame times with a graph, CPU, GPU and "
                                   "memory load, temperatures and the render thread's waits. F2 or F10 cycles the modes.",
     [UI_MENU_PERF_OFF] = "Off", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Full",
+    [UI_MENU_PERF_SCALE] = "Performance overlay scale",
+    [UI_MENU_PERF_SCALE_DESC] = "Size of the performance overlay. Lower it to fit the full panel in an ultrawide sidebar.",
     // printf format of the overlay line in FPS mode: the frame rate
     [UI_PERF_LINE_FPS] = "%.0f fps",
     [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
@@ -285,6 +305,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "English otherwise. A change takes effect when the game next applies its options, "
                                 "as on loading a save.",
     [UI_MENU_VOICE_JA] = "Japanese", [UI_MENU_VOICE_EN] = "English",
+    [UI_MENU_BATTLE_MUSIC] = "Battle music",
+    [UI_MENU_BATTLE_MUSIC_DESC] = "When a fight changes the music. Big fights only keeps the field's music playing through "
+                                  "ordinary fights; Tyrants, bosses and other special fights keep their own. Takes effect with the "
+                                  "next fight.",
+    [UI_MENU_BATTLE_MUSIC_BIG] = "Big fights only",
     [UI_MENU_OPERATION_MODE] = "Console mode",
     [UI_MENU_OPERATION_MODE_DESC] = "Whether the game thinks it runs docked or handheld.",
     [UI_MENU_MODE_DOCKED] = "Docked", [UI_MENU_MODE_HANDHELD] = "Handheld",
@@ -520,8 +545,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "addresses are replaced by placeholders. Attach the zip to your report.",
     [UI_MENU_BUG_REPORT_BUSY] = "writing...", [UI_MENU_BUG_REPORT_DONE] = "Saved to %s",
     [UI_MENU_BUG_REPORT_SAVE] = "Add the save to the bug report",
-    [UI_MENU_BUG_REPORT_SAVE_DESC] = "Puts your save data into the zip as well, for bugs that depend on where you are "
-                                     "in the game. Off each time the game starts.",
+    [UI_MENU_BUG_REPORT_SAVE_DESC] = "Puts your save files into the zip as well, for bugs that depend on where you are "
+                                     "in the game. The log always records your story and mission progress as numbers, "
+                                     "without names or text. This switch goes back to Off every time you start the "
+                                     "game.",
     [UI_MENU_RESET] = "Reset all settings to defaults", [UI_MENU_RESET_DESC] = "Applies to every tab.",
     [UI_MENU_RESET_CONFIRM] = "Reset every setting to its default?", [UI_MENU_RESET_YES] = "Reset",
     [UI_MENU_RESET_NO] = "Cancel",
@@ -643,6 +670,25 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_LIST_BUILTIN] = "Встроенные читы (%d)", [UI_CHEATS_LIST_FILES] = "Файлы читов (%d)",
     [UI_CHEATS_CHEST_NOTE] = "\n\nСундук с ключевым предметом (например, ключом от двери для миссии) сохраняет "
                              "цвет, который выпал в игре, поэтому ключевые предметы по-прежнему выпадают.",
+    [UI_CHEATS_CLASH_NOTE] = "\n\nВключён может быть только один из этого чита и %s: они меняют один и тот же код "
+                             "игры, и остальные ничего бы не делали. Включение этого чита выключает их.",
+    [UI_CHEATS_CLASH_MORE] = " и ещё %d",
+    [UI_CHEATS_GROUP_CLASH] = "\n\nТот же код игры меняют и другие читы: %s. Выбор значения здесь выключает их, а "
+                              "включение одного из них ставит здесь «Выкл.».",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nЭти читы меняют один и тот же код игры, поэтому действовать может только один: "
+                             "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
+                             "после перезапуска.",
+    [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
+    [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
+    [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
+    [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
+    [UI_CHEATS_GROUP_CLASS_EXP] = "Умножает опыт ранга класса, который получает отряд.",
+    [UI_CHEATS_GROUP_EXP] = "Умножает опыт, который получает отряд. x0 — без опыта.",
+    [UI_CHEATS_GROUP_DAMAGE] = "Умножает урон, который наносит отряд. One-Hit Kill побеждает врага любым ударом.",
+    [UI_CHEATS_GROUP_ENEMY_STATS] = "Меняет характеристики врагов: x0.5 — слабее, x2 и x3 — сильнее.",
+    [UI_CHEATS_GROUP_CHESTS] = "Каждый враг оставляет сундук этого цвета.",
+    [UI_CHEATS_GROUP_DROPS] = "Враги оставляют снаряжение только этого вида.",
+    [UI_CHEATS_GROUP_WEAPON_TYPE] = "Всё наземное оружие в добыче — этого типа.",
     [UI_SWKBD_GRID_HINT] = "Контроллер: %s — выбрать клавишу, %s — подтвердить, %s — отменить. Крестовина или левый стик — перемещение. %s — назад удалить. %s — удалить вперёд. Удерживать %s — Shift. %s — Caps Lock. %s / %s — курсор.",
     [UI_SWKBD_SHIFT] = "Caps Lock", [UI_SWKBD_MOMENTARY_SHIFT] = "Shift",
     [UI_SWKBD_PALETTE] = "Клавиатура контроллера: латинские буквы, цифры и пробел. Можно вводить текст и с обычной клавиатуры.",
@@ -679,6 +725,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "загрузку ЦП, GPU и памяти, температуры и ожидания потока отрисовки. F2 или F10 переключают "
                                   "режимы.",
     [UI_MENU_PERF_OFF] = "Выкл.", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Полный",
+    [UI_MENU_PERF_SCALE] = "Масштаб индикатора производительности",
+    [UI_MENU_PERF_SCALE_DESC] = "Размер индикатора производительности. Уменьшите его, чтобы полный индикатор поместился "
+                                "в боковой полосе на широком экране.",
     [UI_PERF_LINE_FPS] = "%.0f к/с",
     [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
     [UI_MENU_QUALITY_GROUP] = "Качество изображения",
@@ -802,6 +851,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "«Автоматически»: японская при японском или китайском тексте, иначе английская. "
                                 "Действует, когда игра снова применит настройки (при загрузке сохранения).",
     [UI_MENU_VOICE_JA] = "Японский", [UI_MENU_VOICE_EN] = "Английский",
+    [UI_MENU_BATTLE_MUSIC] = "Музыка боя",
+    [UI_MENU_BATTLE_MUSIC_DESC] = "Когда бой меняет музыку. «Только крупные бои»: в обычных боях продолжает играть музыка "
+                                  "местности, у тиранов, боссов и в особых боях остаётся своя. Действует со следующего боя.",
+    [UI_MENU_BATTLE_MUSIC_BIG] = "Только крупные бои",
     [UI_MENU_OPERATION_MODE] = "Режим консоли",
     [UI_MENU_OPERATION_MODE_DESC] = "Игра считает, что консоль в док-станции или в портативном режиме.",
     [UI_MENU_MODE_DOCKED] = "В док-станции", [UI_MENU_MODE_HANDHELD] = "Портативный",
@@ -1031,8 +1084,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "заглушками. Приложите этот zip к сообщению об ошибке.",
     [UI_MENU_BUG_REPORT_BUSY] = "запись...", [UI_MENU_BUG_REPORT_DONE] = "Сохранено в %s",
     [UI_MENU_BUG_REPORT_SAVE] = "Добавить сохранение в отчёт",
-    [UI_MENU_BUG_REPORT_SAVE_DESC] = "Кладёт в zip и ваши сохранения: для ошибок, которые зависят от места в игре. "
-                                     "Выключается при каждом запуске игры.",
+    [UI_MENU_BUG_REPORT_SAVE_DESC] = "Кладёт в zip и файлы ваших сохранений: для ошибок, которые зависят от места в "
+                                     "игре. Журнал всегда записывает прогресс по сюжету и заданиям числами, без имён "
+                                     "и текста. Этот переключатель выключается при каждом запуске игры.",
     [UI_MENU_RESET] = "Сбросить все настройки", [UI_MENU_RESET_DESC] = "Действует на все вкладки.",
     [UI_MENU_RESET_CONFIRM] = "Сбросить все настройки к значениям по умолчанию?", [UI_MENU_RESET_YES] = "Сбросить",
     [UI_MENU_RESET_NO] = "Отмена",
@@ -1120,6 +1174,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OFF] = "关",
     [UI_MENU_PERF_FPS] = "FPS",
     [UI_MENU_PERF_FULL] = "完整",
+    [UI_MENU_PERF_SCALE] = "性能叠加层缩放",
+    [UI_MENU_PERF_SCALE_DESC] = "调整性能叠加层的大小。调低后，完整面板可放入超宽屏幕的侧边区域。",
     [UI_PERF_LINE_FPS] = "%.0f FPS",
     [UI_MENU_PICTURE_GROUP] = "画面",
     [UI_MENU_OVERLAY_GROUP] = "叠加层",
@@ -1237,6 +1293,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VOICE_LANG_DESC] = "日文或英文语音，口型与之匹配，不受文本语言影响。自动：交由游戏决定，日文或中文文本用日文语音，其余用英文语音。更改会在游戏下次应用设置时生效，例如读取存档时。",
     [UI_MENU_VOICE_JA] = "日文",
     [UI_MENU_VOICE_EN] = "英文",
+    [UI_MENU_BATTLE_MUSIC] = "战斗音乐",
+    [UI_MENU_BATTLE_MUSIC_DESC] = "战斗何时切换音乐。仅限大型战斗：普通战斗中继续播放场景音乐；暴君、首领和其他特殊战斗仍使用各自的音乐。从下一场战斗起生效。",
+    [UI_MENU_BATTLE_MUSIC_BIG] = "仅限大型战斗",
     [UI_MENU_OPERATION_MODE] = "主机模式",
     [UI_MENU_OPERATION_MODE_DESC] = "游戏按底座模式还是掌机模式运行。",
     [UI_MENU_MODE_DOCKED] = "底座模式",
@@ -1463,7 +1522,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SHADER_CLEAR_CONFIRM] = "下次启动游戏时清除着色器缓存？",
     [UI_MENU_SHADER_CLEAR_YES] = "清除",
     [UI_MENU_GPL] = "图形管线库",
-    [UI_MENU_GPL_DESC] = "使用 Vulkan 管线库扩展；若驱动与其不兼容，请关闭。",
+    [UI_MENU_GPL_DESC] = "使用 Vulkan 管线库扩展。自动：驱动支持时开启，但 Windows 版 AMD 驱动下的 RX 6000 及更早显卡除外。若驱动与其不兼容，请关闭。",
     [UI_MENU_ASTC] = "ASTC 纹理解码",
     [UI_MENU_ASTC_DESC] = "压缩的 ASTC 纹理解码的位置。",
     [UI_MENU_ASTC_AUTO] = "自动",
@@ -1660,6 +1719,21 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_LIST_BUILTIN] = "内置金手指（%d）",
     [UI_CHEATS_LIST_FILES] = "金手指文件（%d）",
     [UI_CHEATS_CHEST_NOTE] = "\n\n装有任务关键物品的宝箱（例如任务需要的门钥匙）会保留游戏为它生成的颜色，因此关键物品仍会掉落。",
+    [UI_CHEATS_CLASH_NOTE] = "\n\n此金手指与%s只能开启其中一个：它们修改同一段游戏代码，其余的不会生效。开启此项会将它们关闭。",
+    [UI_CHEATS_CLASH_MORE] = "，以及另外%d个",
+    [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
+    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
+    [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
+    [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
+    [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
+    [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",
+    [UI_CHEATS_GROUP_CLASS_EXP] = "队伍获得的职业等级经验值乘以此倍数。",
+    [UI_CHEATS_GROUP_EXP] = "队伍获得的经验值乘以此倍数。x0 为不获得经验值。",
+    [UI_CHEATS_GROUP_DAMAGE] = "队伍造成的伤害乘以此倍数。One-Hit Kill 任意一击即可击败敌人。",
+    [UI_CHEATS_GROUP_ENEMY_STATS] = "调整敌人的能力值：x0.5 更弱，x2 和 x3 更强。",
+    [UI_CHEATS_GROUP_CHESTS] = "每个敌人都会掉落这种颜色的宝箱。",
+    [UI_CHEATS_GROUP_DROPS] = "敌人只掉落这一类装备。",
+    [UI_CHEATS_GROUP_WEAPON_TYPE] = "掉落的地面武器全部为这一类型。",
 };
 SWKBD_ONLY(text_zh_hant, "文字輸入", "請輸入名字", "Cross", "確定", "取消", "手把：A 確定，B 取消");
 SWKBD_ONLY(text_ko, "문자 입력", "이름을 입력하세요", "Cross", "확인", "취소", "컨트롤러: A 확인, B 취소");

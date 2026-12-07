@@ -8,7 +8,13 @@
 name: Data table merge tests
 
 on:
+  # master after a merge, and ci/* tags (a fork checks a commit there before it goes to a pull request).
+  # Other branch pushes are left to pull_request, so a PR commit runs once.
   push:
+    branches:
+      - master
+    tags:
+      - "ci/**"
   pull_request:
 
 permissions:

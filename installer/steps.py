@@ -144,8 +144,15 @@ def remove(path):
 def replace_file(src, dst):
     """Copy src over dst through a temporary name, so a cancelled copy never leaves half a file under dst's name."""
     tmp = dst.with_name(dst.name + '.tmp')
-    shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:   # a failed replace (dst in use, a full disk) or a cancel leaves no copy behind
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:   # held for a moment (a virus scanner): the original error still goes up
+            pass
+        raise
 
 
 def kill_tree(proc):
@@ -309,6 +316,7 @@ class Check(Step):
 
     def run(self, ctx):
         layout, rep, dest = ctx.layout, ctx.reporter, ctx.dest
+        self.game_closed(ctx)
         missing = layout.missing()
         if missing:
             raise InstallError('check.release_incomplete', paths=missing[:5])
@@ -339,7 +347,17 @@ class Check(Step):
         if ctx.will_run('extract'):
             rep.progress('check', 'versions', force=True)
             self.versions(ctx)
+        self.game_closed(ctx)   # again on the final plan: verify_kept and versions may plan a step again
         return {}
+
+    @staticmethod
+    def game_closed(ctx):
+        """Refuse before any step changes the install folder while its game runs. Otherwise Lift deletes or rewrites
+        the cheats status the game reads, and Compile builds for minutes before replacing the exe fails on Windows (and
+        succeeds under the running game elsewhere, where nothing locks an exe). A run with nothing to change goes on.
+        A game started after Check is not caught here; Prepare's own check and, on Windows, Compile's still stop it."""
+        if any(ctx.runs.get(s.id) for s in ctx.steps if not s.always) and game_running(ctx.dest / GAME_EXE):
+            raise InstallError('compile.exe_in_use', path=str(ctx.dest / GAME_EXE))
 
     def host(self, ctx):
         layout, work = ctx.layout, ctx.temp / 'check'

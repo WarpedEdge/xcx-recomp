@@ -153,9 +153,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # GitHub's generated list, minus the "Merge #N: ..." pull requests that bring in another pull request: the one
+      # they merge is listed under its own author already.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes
-          --title "XCX Recomp ${{ needs.version.outputs.version }}"
+        run: |
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body \
+            | grep -Ev '^\* Merge #[0-9]+:' > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --notes-file notes.md \
+            --title "XCX Recomp ${{ needs.version.outputs.version }}"

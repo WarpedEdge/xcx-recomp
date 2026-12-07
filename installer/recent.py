@@ -13,7 +13,9 @@ Windows: %APPDATA%\\XCX Recomp\\setup.json. Linux writes nothing outside the ins
 mount) keeps no file, and a repository checkout uses $XDG_CONFIG_HOME/xcx-recomp/setup.json (default ~/.config). The
 AppImage's Play still finds a build beside the .AppImage file (installer/play.py), and a picked install folder still
 fills the form from its own xcx-install.json. XCX_SETUP_RECENT names the file to use instead, on any system: a
-launcher or a player who wants the AppImage to remember sets it (tests use it too).
+launcher or a player who wants the AppImage to remember sets it (tests use it too). Under RecompLauncher
+(RECOMPLAUNCHER=1 with RECOMPLAUNCHER_DATA set) the file is setup.json in that data folder, ahead of everything else:
+the launcher moves, backs up and uninstalls a game as its folder, so Setup reads and writes nothing outside it.
 
 Adapted from TotK Recomp (github.com/valentderah/totk-pc-recomp, MIT), installer/recent.py and installer/gui.py
 load_recent: the per-user file, the checks on load and the bounded wait for a path on a gone network share.
@@ -39,6 +41,9 @@ SETUP_ROOT = Path(__file__).resolve().parent.parent   # the release folder or th
 
 def path():
     """The file, or None where Setup keeps none (the Linux AppImage)."""
+    data = os.environ.get('RECOMPLAUNCHER_DATA')
+    if os.environ.get('RECOMPLAUNCHER') == '1' and data:
+        return Path(data) / 'setup.json'
     override = os.environ.get(ENV)
     if override:
         return Path(override)

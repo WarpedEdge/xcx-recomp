@@ -51,6 +51,10 @@ Game settings explained: [World detail](docs/world-detail.md) (grass, object det
 
 Game settings explained: [Day and night](docs/day-and-night.md) (day length, dawn and dusk, night darkness), [Effects](docs/effects.md) (ambient occlusion, bloom, camera rain droplets, depth of field).
 
+Sound settings explained: [Battle music](docs/battle-music.md) (the field's music through ordinary fights).
+
+Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
+
 ## Credits
 
 XCX Recomp builds on the projects below. What was taken from each, with its license, is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

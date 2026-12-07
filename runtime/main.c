@@ -40,6 +40,7 @@
 #include "sha256.h"
 #include "bug_report.h"
 #include "pii_mask.h"
+#include "state_log.h"
 #include "test_hooks.h"
 
 #define MAX_MODULES 16
@@ -417,6 +418,8 @@ static void crash_begin(void) {
     crash_file_only(line, strlen(line));
 }
 
+static void crash_line(const char *s) { crash_file_only(s, strlen(s)); }
+
 // The log's last lines before the report into crash.txt (the log has them already), then a line in the log that tells
 // the player where the report is. Ends the process.
 #define CRASH_TAIL_LINES 80
@@ -433,6 +436,7 @@ _Noreturn static void crash_end(int code) {
     static const char head[] = "\nThe last lines of the log before the crash:\n";
     crash_file_only(head, sizeof head - 1);
     crash_file_only(tail + at, (size_t)have - at);
+    state_log_crash(crash_line);   // the game state and its last changes (state_log.c)
     if (g_crash_file)
         rt_logf("[host] crash: the report is in %s. Attach it to a bug report, or after a restart use F1 > Advanced > "
                 "Make a bug report, which packs it with the logs.\n", rt_crash_report_path());

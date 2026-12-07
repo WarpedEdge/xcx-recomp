@@ -76,18 +76,18 @@ class Bed:
         self.dest, self.temp = base / 'dest', base / 'temp'
         self.temp.mkdir()
 
-    def run(self, release='1.0', inputs=None, fail=None, verify_ok=None, verify=False):
+    def run(self, release='1.0', inputs=None, fail=None, verify_ok=None, verify=False, steps=fake_steps):
         layout = Layout(root=Path('.'), dev=True, release=release, python=Path('python'), tools=Path('tools'),
                         recomp=Path('recomp'), llvm=Path('llvm'),
                         deps=Path('deps'), runtime=Path('rt'), runtime_lib=Path('lib'), ninja=Path('ninja'),
                         hactool=Path('hactool'), xlate=Path('xlate'))
         options = SimpleNamespace(inputs=inputs or {}, fail=dict(fail or {}), verify_ok=verify_ok or {}, ran=[],
-                                  verified=[], forced=[])
+                                  verified=[], forced=[], lang='en-US')
         out = io.StringIO()
         ctx = runner.Context(layout, self.dest, self.temp, Reporter(out=out), options, state=state.load(self.dest),
                              verify=verify)
         mode = ctx.mode
-        result = runner.run_steps(fake_steps(), ctx)
+        result = runner.run_steps(steps(), ctx)
         events = [json.loads(line) for line in out.getvalue().splitlines()]
         return SimpleNamespace(result=result, ran=options.ran, verified=options.verified, forced=options.forced,
                                events=events, mode=mode,
@@ -440,6 +440,20 @@ class RecentTest(unittest.TestCase):
                     else Path('/home/p/.config/xcx-recomp/setup.json'))
             self.assertEqual(recent.path(), want)
 
+    def test_recomplauncher_keeps_it_in_the_data_folder(self):
+        import os
+        from unittest import mock
+        from installer import recent
+        data = self.tmp / 'recompdata'
+        with mock.patch.dict(os.environ, {'RECOMPLAUNCHER': '1', 'RECOMPLAUNCHER_DATA': str(data)}):
+            self.assertEqual(recent.path(), data / 'setup.json')
+            self.installed()
+            recent.save(str(self.dest), self.src)
+            self.assertEqual(recent.load(), {'dest': str(self.dest), **self.src})
+        self.assertFalse(self.file.exists())   # not even XCX_SETUP_RECENT's file is written under the launcher
+        with mock.patch.dict(os.environ, {'RECOMPLAUNCHER': '', 'RECOMPLAUNCHER_DATA': str(data)}):
+            self.assertEqual(recent.path(), self.file)   # outside the launcher nothing changes
+
     def test_nothing_recorded(self):
         from installer import recent
         self.assertEqual(recent.load(), {})
@@ -711,6 +725,54 @@ class RecentTest(unittest.TestCase):
         with mock.patch.object(steps, 'game_running', return_value=False), \
                 mock.patch.object(steps.Prepare, 'prepare', return_value={'ok': 1}) as prepare:
             self.assertEqual(steps.Prepare().run(ctx), {'ok': 1})
+
+    def test_no_step_runs_while_the_game_runs(self):   # the check refuses before Lift or Compile change anything
+        from unittest import mock
+        from installer import steps
+        from installer.layout import Layout
+        (self.tmp / 'bed').mkdir()
+        bed = Bed(self.tmp / 'bed')
+        self.assertEqual(bed.run().result, 'ok')
+        before = {p.name: p.read_bytes() for p in bed.dest.iterdir()}
+        # the real Check with its probes stubbed: without the game check it passes and the changed compile runs
+        with mock.patch.object(Layout, 'missing', return_value=[]), mock.patch.object(steps.Check, 'host'),                 mock.patch.object(steps.Check, 'space'),                 mock.patch.object(steps, 'game_running', return_value=True) as running:
+            r = bed.run(inputs={'compile': 'v2'}, steps=lambda: [steps.Check(), *fake_steps()[1:]])
+        self.assertEqual((r.result, r.ran), ('failed', []))
+        running.assert_called_once_with(bed.dest / steps.GAME_EXE)
+        errors = [e for e in r.events if e['type'] == 'error']
+        self.assertEqual([(e['id'], e['step']) for e in errors], [('compile.exe_in_use', 'check')])
+        self.assertEqual({p.name: p.read_bytes() for p in bed.dest.iterdir()}, before)   # still complete, as it was
+
+    def test_game_check_lets_a_run_with_nothing_to_change_go_on(self):
+        from unittest import mock
+        from installer import steps
+        always, work = SimpleNamespace(id='check', always=True), SimpleNamespace(id='compile', always=False)
+        ctx = SimpleNamespace(dest=self.tmp / 'game', steps=[always, work], runs={'check': True, 'compile': False})
+        with mock.patch.object(steps, 'game_running', return_value=True) as running:
+            steps.Check.game_closed(ctx)
+            running.assert_not_called()
+            ctx.runs['compile'] = True
+            with self.assertRaises(runner.InstallError) as e:
+                steps.Check.game_closed(ctx)
+        self.assertEqual(e.exception.id, 'compile.exe_in_use')
+        with mock.patch.object(steps, 'game_running', return_value=False):
+            steps.Check.game_closed(ctx)
+
+    def test_failed_replace_leaves_no_temporary_copy(self):   # Compile with the exe in use
+        from unittest import mock
+        from installer import steps
+        folder = self.tmp / 'replace'
+        folder.mkdir()
+        src, dst = folder / 'new.exe', folder / 'xcx.exe'
+        src.write_bytes(b'new')
+        dst.write_bytes(b'old')
+        with mock.patch.object(steps.os, 'replace', side_effect=PermissionError(13, 'in use')):
+            with self.assertRaises(PermissionError):
+                steps.replace_file(src, dst)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['new.exe', 'xcx.exe'])
+        self.assertEqual(dst.read_bytes(), b'old')
+        steps.replace_file(src, dst)
+        self.assertEqual((dst.read_bytes(), dst.with_name('xcx.exe.tmp').exists()), (b'new', False))
 
     def test_game_running_finds_this_folders_game(self):
         import subprocess
