@@ -138,15 +138,18 @@ static const FaceInfo fi[14] = {
 };
 static int own_hair_row(uint32_t face, uint32_t row) { return face < 14 && row >= fi[face].r0 && row < (uint32_t)fi[face].r0 + fi[face].n; }
 
-// The creator's hair grid is one list: every hairstyle of the face's gender (the icons are the game's own), then the other gender's (their own
-// sheet's art: the items carry that gender's flag word, see avatar_hair_items). The story characters' rows (114 to 132) follow at the end, each with
-// an icon slot of its own (story_slot below). Rows 115, 120 and 122 are left out: they show a bald head, a bare crown and a bare forehead, which are the characters' own
-// designs and not a fit problem; XCX_HAIR_EXTRA can list them.
+// The creator's hair grid is one list per gender: every hairstyle cut for the face's gender (the icons are the game's own), then the story characters of that
+// gender (male rows 114 to 123, female rows 124 to 132), each with an icon slot of its own (story_slot below). Rows 115, 120 and 122 are left out: they show a bald head,
+// a bare crown and a bare forehead, which are the characters' own designs and not a fit problem; XCX_HAIR_EXTRA can list them.
 static void build_default(void) {
     n_extra = 0;
     for (uint32_t row = 1; row <= 141 && n_extra < MAX_EXTRA; row++) {
         if (row == 115 || row == 120 || row == 122) continue;
-        extra[n_extra].faces = 0x3fffu;   // every hairstyle on every face: one list (avatar_hair_items puts the wearer's gender first)
+        // Each gender's list holds the hairstyles cut for it: the creator's rows and bonus rows of that gender, and the story characters of it (male rows
+        // 114 to 123, female rows 124 to 132). A hair on the other gender's head is fitted in this file too (the fit tables), but is not listed until its fits are done:
+        // XCX_HAIR_EXTRA lists any row on any face.
+        int male_row = row <= 56 || (row >= 134 && row <= 136) || (row >= 114 && row <= 123);
+        extra[n_extra].faces = male_row ? 0x007fu : 0x3f80u;
         extra[n_extra].row = row;
         extra[n_extra].logged = 0;
         n_extra++;
