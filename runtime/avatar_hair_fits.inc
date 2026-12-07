@@ -102,12 +102,28 @@ static const struct { uint32_t key; uint16_t faces; double v[MG_N][MP_N]; } mod_
     {111, 0x3f80, {{0.16, 0, 0.004, 0.012, -4}, {0}, {0}, {0}, {0}, {0}}},   // hair 55: cornrows; the forehead of the female head is higher and further forward, so the braids need to start there (tilted the other way from the other rows, a little up)
     {113, 0x3f80, {{0.07, 0, 0, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 56
     // ---- end of the female-wearer block ----
-    // ---- Story characters' hairstyles, male rows 114 to 123 (checked on face 0, the first male preset; the block of the female rows and the block of the
+    // ---- Story characters' hairstyles, male rows 114 to 123 (compared with the characters on the male faces 0 to 6; the block of the female rows and the block of the
     // ---- other gender's X-marked rows are separate) ----
-    // Rows 114, 116, 117, 118, 119, 121 and 123 sit on the head as they are: the scalp is covered, nothing floats or clips through the skull, front, sides and
-    // back look like the story character's own hair (row 119 against the native Frye), so they have no entry and start from no change.
     // Rows 115, 120 and 122 are no fit problem: the hair is the story character's own bald, receding or high-forehead design (row 122 is a clean bald scalp, row 120
     // keeps only dark hair at the back and sides, row 115 has a bare forehead under long spikes) and its bind is decided as the wearer's own gender.
+    // Rows 114, 116, 117, 118, 119, 121 and 123 were compared with the character on their own model in the field (Nagi, Lao, H.B., Gwin, Frye, Yelv, Phog, side by side
+    // from the front, three-quarter, side and back): on the lighter male faces 0 to 2 the hair sat too high (a tall forehead, the crown above the native's) and the story
+    // character's short sides left a bare patch of skull beside the ear and at the nape; it comes a little larger (scale), 6 to 8 mm down and 3 to 4 mm forward there.
+    // The heavier skulls of the faces 3 to 6 show a bare crown when it comes down, so there it is larger and 1 cm up instead, and 12 to 15 mm back.
+    {228, 0x7, {{0.10, 0, -0.008, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 114 (Nagi), faces 0 to 2
+    {232, 0x7, {{0.06, 0, -0.008, 0.002, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 116 (Lao)
+    {234, 0x7, {{0.04, 0, -0.006, 0.003, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 117 (H.B.)
+    {236, 0x7, {{0.10, 0, -0.008, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 118 (Gwin)
+    {238, 0x7, {{0.12, 0, -0.008, 0.004, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 119 (Frye): his short sides showed bare skin beside the ear
+    {242, 0x7, {{0.04, 0, -0.006, 0.002, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 121 (Yelv)
+    {246, 0x7, {{0.04, 0, -0.006, 0.003, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 123 (Phog)
+    {228, 0x78, {{0.10, 0, 0.010, -0.012, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 114, faces 3 to 6
+    {232, 0x78, {{0.08, 0, 0.010, -0.015, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 116
+    {234, 0x78, {{0.04, 0, 0.004, -0.006, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 117
+    {236, 0x78, {{0.10, 0, 0.010, -0.012, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 118
+    {238, 0x78, {{0.12, 0, 0.010, -0.015, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 119
+    {242, 0x78, {{0.04, 0, 0.004, -0.006, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 121
+    {246, 0x78, {{0.04, 0, 0.004, -0.006, 0}, {0}, {0}, {0}, {0}, {0}}},   // hair 123
     // ---- end of the story rows 114 to 123 ----
     // The female story characters' hairstyles (rows 124 to 132) on the male faces 0 to 2: cut for the female skeleton, so the fit of a hair cut for the other gender applies
     // first and these values come on top. Fitted by hand with the Modify window's parameters on face 0 and checked on the faces 1 and 2; each entry names the row.
