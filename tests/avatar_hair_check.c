@@ -20,12 +20,12 @@ static _Alignas(16) uint8_t grid[16], other_grid[16];
 static void set_face(uint32_t face) { memcpy(ui + CREATOR_UI_FACE, &face, 4); }
 
 // The AvtChrID reader's hook for one row: the answer it leaves in x0, or -1 when the reader runs on.
-static long avt(uint32_t row) {
+static int64_t avt(uint32_t row) {
     uint32_t handle = row;
     Cpu c;
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&handle;
-    return avatar_hair_avt(&c) ? (long)c.x[0] : -1;
+    return avatar_hair_avt(&c) ? (int64_t)c.x[0] : -1;
 }
 
 static uint32_t setcursor(void *g, uint32_t flag) {
