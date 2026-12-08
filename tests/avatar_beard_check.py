@@ -1,6 +1,7 @@
 """Build and run tests/avatar_beard_check.c: the character creator's Mustache and Beard styles (runtime/avatar_beard.c) on a
-made-up creator UI object, model controller and head, with a mod folder and a profile folder under build/test. One run per
-mode of the C file; each mode starts from empty folders. No game files; the game side is checked in the game
+made-up creator UI object, model controller and head, and the player's own avatar in the field on a made-up game data
+record, with a mod folder and a profile folder under build/test. One run per mode of the C file; each mode starts from
+empty folders. No game files; the game side is checked in the game
 (docs/character-creator-beards.md).
 
 Usage: avatar_beard_check.py
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'diff'))
 from common import MSYS_BIN, compiler  # noqa: E402
 
-MODES = ('main', 'full', 'skip', 'header', 'toolong')
+MODES = ('main', 'full', 'skip', 'header', 'toolong', 'field')
 
 
 def main():
