@@ -43,12 +43,12 @@ static int male_row(uint32_t r) { return (r >= 1 && r <= 56) || (r >= 134 && r <
 static int female_row(uint32_t r) { return (r >= 57 && r <= 113) || r == 133 || (r >= 137 && r <= 141); }
 
 // The AvtChrID reader's hook for one row: the answer it leaves in x0, or -1 when the reader runs on.
-static long avt(uint32_t row) {
+static int64_t avt(uint32_t row) {
     uint32_t handle = row;
     Cpu c;
     memset(&c, 0, sizeof c);
     c.x[0] = A(&handle);
-    return avatar_hair_avt(&c) ? (long)c.x[0] : -1;
+    return avatar_hair_avt(&c) ? (int64_t)c.x[0] : -1;
 }
 
 // The set-cursor's hook for one call: the scroll flag it leaves; *item gets the item it leaves.
