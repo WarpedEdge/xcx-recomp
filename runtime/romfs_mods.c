@@ -32,6 +32,10 @@
 // is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
 // in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own. A placement
 // file that is combined takes no patch.
+//
+// A facial hair head mod (tools/beard_mod.py; its folder holds facial-hair-styles.txt beside romfs/) is left out of a
+// build without the Mustache and Beard hooks (gen.py --avatar-hair-hook on the 2.0.0 main): its heads draw every style
+// at once unless runtime/avatar_beard.c switches them.
 #include "mod_ids.h"
 #include "romfs_mods.h"
 #include "file_patch.h"
@@ -46,6 +50,12 @@
 #include "map_overlay.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
+#if __has_include("avatar_beard_config.h")
+#include "avatar_beard_config.h"   // written by recomp/gen.py
+#endif
+#ifndef AVATAR_BEARD_HOOKS
+#define AVATAR_BEARD_HOOKS 0
+#endif
 
 #define LIST_CAP 4096          // bytes of romfs-enabled.txt
 #define MOD_CAP 32             // enabled mods
@@ -252,6 +262,16 @@ static ModFile *find(const char *key);
 static void json_range(const char *key, size_t *lo, size_t *hi);
 static int is_json_of(const char *key, size_t prefix);
 
+// A facial hair head mod on a build without its hooks (see the top of this file): left out, with a log line.
+static int head_mod_left_out(const char *id) {
+    if (AVATAR_BEARD_HOOKS) return 0;
+    char path[ROMFS_MOD_PATH_CAP];
+    int n = snprintf(path, sizeof path, "%s/%s/facial-hair-styles.txt", root, id);
+    if (n <= 0 || (size_t)n >= sizeof path || plat_fs_kind(path) != PLAT_FS_FILE) return 0;
+    rt_log("romfs mods: %s is a facial hair head mod, and this build has no facial hair hooks: left out", id);
+    return 1;
+}
+
 // Rebuilds the file map from the list file's text (NUL-terminated).
 static uint32_t generation;   // bumped at each rebuild: the enabled list changed, or a mod was updated in place
 
@@ -267,7 +287,7 @@ static void rebuild(const char *list) {
         if (n && n < sizeof line && p[0] != '#') {
             memcpy(line, p, n);
             line[n] = 0;
-            if (valid_id(line, n)) {
+            if (valid_id(line, n) && !head_mod_left_out(line)) {
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
                 if (len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR) {
                     w.hlen = (size_t)len;
@@ -280,7 +300,7 @@ static void rebuild(const char *list) {
                 } else {
                     rt_log("romfs mods: %s has no romfs folder", line);
                 }
-            } else if (n) {
+            } else if (!valid_id(line, n)) {
                 rt_log("romfs mods: romfs-enabled.txt has an invalid id");
             }
         }

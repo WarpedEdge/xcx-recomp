@@ -4,8 +4,9 @@
 // claimed only when the combine (a stub here) serves one, or a mod has the file whole. Checks that mod files are looked at
 // only after a list change and when the Mods tab asks (never on the game's own timer), that one look serves every
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
-// again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b). Prints
-// "ok <checks>" or a FAIL line per check that fails.
+// again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b), and that a
+// facial hair head mod is left out (this check is a build without the facial hair hooks). Prints "ok <checks>" or a
+// FAIL line per check that fails.
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
@@ -298,6 +299,23 @@ int main(void) {
     verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "a mod with only paint files has the raster");
     plat_mutex_unlock_shared(&lock);
     verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
+
+    // a facial hair head mod (its manifest beside romfs/) is left out of a build without the facial hair hooks, which
+    // this check is (no avatar_beard_config.h); the same folder without the manifest is an ordinary mod
+    put("c/romfs/chr/fc/fc111002.wimdo", "c's head");
+    put("c/facial-hair-styles.txt", "xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    put("romfs-enabled.txt", "a\nc\n");
+    game_reads();
+    verify(!romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out), "a facial hair head mod is left out");
+    verify(romfs_mod_file("rom:/bdat/x.bdat", out, sizeof out) && strstr(out, "/a/romfs/bdat/x.bdat"),
+           "the other mods are served beside a facial hair head mod left out");
+    char manifest[4200];
+    snprintf(manifest, sizeof manifest, "%s/c/facial-hair-styles.txt", getenv("XCX_MOD_DIR"));
+    remove(manifest);
+    put("romfs-enabled.txt", "c\na\n");
+    game_reads();
+    verify(romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out) && strstr(out, "/c/romfs/chr/fc/fc111002.wimdo"),
+           "the same mod without its manifest is served");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

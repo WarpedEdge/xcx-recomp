@@ -1002,6 +1002,14 @@ def main():
         del main
     write_layout(mods, args.out)
     write_if_changed(args.out / 'mod_menu_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define MOD_MENU_HOOKS ' + str(int(args.mod_menu_hook)) + '\n')
+    # runtime/romfs_mods.c leaves a facial hair head mod out of a build without the Mustache and Beard hooks, which only a
+    # verified 2.0.0 main gets
+    beard_hooks = False
+    if args.avatar_hair_hook and 'main' in args.modules.split(','):
+        main = Module('main', args.exefs / 'main', next(b for n, b, _ in mods if n == 'main'), 'c')
+        beard_hooks = avatar_beard.verified(main)
+        del main
+    write_if_changed(args.out / 'avatar_beard_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define AVATAR_BEARD_HOOKS ' + str(int(beard_hooks)) + '\n')
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
