@@ -61,6 +61,7 @@ import render_lists  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
 import avatar_hair  # noqa: E402
+import avatar_beard  # noqa: E402
 import mod_state  # noqa: E402
 import regions  # noqa: E402
 import jumptables  # noqa: E402
@@ -248,6 +249,7 @@ class Emitter:
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
         self.avatar_hair = avatar_hair_hook and avatar_hair.verified(mod)
+        self.avatar_beard = avatar_hair_hook and avatar_beard.verified(mod)
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
         self.battle_music = battle_music.verified(mod)
@@ -489,6 +491,8 @@ class Emitter:
                 raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
             if self.avatar_hair and avatar_hair.entry(mod, entry):
                 raise ValueError(f'Avatar hair: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.avatar_beard and avatar_beard.entry(mod, entry):
+                raise ValueError(f'Avatar beard: hook site {entry:#x} is in a function with an unresolved jump')
             fb = f'fb_{entry:x}'
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
             redispatch = f'{MUSTTAIL} {fb}(c);'
@@ -517,6 +521,8 @@ class Emitter:
             if self.regions and (hook := regions.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.avatar_hair and (hook := avatar_hair.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.avatar_beard and (hook := avatar_beard.entry(mod, entry)):
                 out.append('    ' + hook)
             if fp.used:
                 out.append('    ' + fp.decl())
@@ -637,6 +643,8 @@ class Emitter:
                     emit(i, '    ' + hook)
                 if self.regions and (hook := regions.after(mod, a)):
                     emit(i, '    ' + hook)
+                if self.avatar_beard and (hook := avatar_beard.after(mod, a)):
+                    emit(i, '    ' + hook)
             elif k == 'trap':
                 emit(i, f'    {spill}{fx(i, ins.code)}')
             elif k in ('b', 'bcond'):
@@ -713,6 +721,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "creator_ui.h"\n'
     if any('avatar_hair_' in s for s in body):
         hook_header += '#include "avatar_hair.h"\n'
+    if any('avatar_beard_' in s for s in body):
+        hook_header += '#include "avatar_beard.h"\n'
     return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
             + '\n\n'.join(body) + '\n')
 
@@ -1003,6 +1013,7 @@ def main():
         mod_menu.validate_patches(table)
     if args.avatar_hair_hook:
         avatar_hair.validate_patches(table)
+        avatar_beard.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
     want = args.modules.split(',')
     unknown = set(want) - {n for n, _, _ in mods}

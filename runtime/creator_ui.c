@@ -5,6 +5,7 @@
 // the UI. The hooks that read the UI ask creator_ui() first: the grid widget's set-cursor is shared code, and the object
 // is freed when the creator closes, so outside the creator they read nothing.
 #include "creator_ui.h"
+#include "avatar_beard.h"
 #include "host.h"
 
 static uint64_t ui_obj;
@@ -16,7 +17,10 @@ void creator_ui_seen(uint64_t ui) {
     if (__atomic_exchange_n(&ui_obj, ui, __ATOMIC_RELAXED) != ui) rt_log("creator: UI object %#llx", (unsigned long long)ui);
 }
 
-void creator_ui_tick(Cpu *c) { creator_ui_seen(c->x[0]); }
+void creator_ui_tick(Cpu *c) {
+    creator_ui_seen(c->x[0]);
+    avatar_beard_tick(c->x[0]);
+}
 
 uint64_t creator_ui(void) {
     uint64_t ui = __atomic_load_n(&ui_obj, __ATOMIC_RELAXED);

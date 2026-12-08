@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "avatar_beard.h"
 #include "avatar_hair.h"
 #include "creator_ui.h"
 #include "host.h"
@@ -10,6 +11,8 @@
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
+// runtime/creator_ui.c hands each update to runtime/avatar_beard.c too (tests/avatar_beard_check.c covers it).
+void avatar_beard_tick(uint64_t ui) { (void)ui; }
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
