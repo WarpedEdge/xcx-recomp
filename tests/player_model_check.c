@@ -1,0 +1,178 @@
+// runtime/player_model.c on a made-up alias region (tests/player_model_check.py): holder records and requests written
+// into one mapping at a fixed low address, with pages marked mapped or not. mem_alias_runs, mem_alias_read and
+// plat_mem_read are stood in for over that mapping, as runtime/memory.c and the platform layer give them.
+//
+//   player_model_check
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
+#include "host.h"
+#include "player_model.h"
+#include "platform/platform.h"
+
+#define BASE 0x340000000ull
+#define SIZE (72ull << 20)
+#define PAGES (SIZE >> 12)
+#define MIB (1ull << 20)
+static uint8_t mapped[PAGES];
+
+// ---- stand-ins for the runtime
+
+static char logbuf[1 << 14];
+void rt_log(const char *fmt, ...) {
+    size_t n = strlen(logbuf);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logbuf + n, sizeof logbuf - n, fmt, ap);
+    va_end(ap);
+    n = strlen(logbuf);
+    if (n + 1 < sizeof logbuf) strcpy(logbuf + n, "\n");
+}
+uint64_t plat_now_ns(void) { return 0; }
+void plat_mutex_lock(PlatMutex *m) { (void)m; }   // one thread
+void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+
+static int all_mapped(uint64_t a, uint64_t n) {
+    if (a < BASE || n > SIZE || a - BASE > SIZE - n) return 0;
+    for (uint64_t p = (a - BASE) >> 12; p <= (a + n - 1 - BASE) >> 12; p++)
+        if (!mapped[p]) return 0;
+    return 1;
+}
+int plat_mem_read(uint64_t a, void *out, size_t n) {
+    if (!all_mapped(a, n)) return 0;
+    memcpy(out, (const void *)(uintptr_t)a, n);
+    return 1;
+}
+int mem_alias_read(uint64_t a, void *out, size_t n) { return plat_mem_read(a, out, n); }
+void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, uint64_t n), void *ctx) {
+    lo = lo < BASE ? BASE : lo & ~0xfffull;
+    hi = hi > BASE + SIZE ? BASE + SIZE : hi & ~0xfffull;
+    for (uint64_t p = lo, q; p < hi; p = q) {
+        for (q = p; q < hi && mapped[(q - BASE) >> 12]; q += 0x1000) {}
+        if (q > p) fn(ctx, p, q - p);
+        else q += 0x1000;
+    }
+}
+
+// ---- the made-up region
+
+static int failures;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static void put64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
+
+static uint64_t next_request = BASE;   // requests fill the region's first pages, 0x80 bytes each
+static uint64_t request(const char *name, uint64_t vtbl) {
+    uint64_t r = next_request;
+    next_request += 0x80;
+    put64(r, vtbl);
+    memcpy((void *)(uintptr_t)(r + 0x20), name, strlen(name) + 1);
+    return r;
+}
+#define VTBL 0x7001c4a368ull
+
+// A holder record for ctl in the page at page (its controller word 0xb28 into the page).
+static void holder(uint64_t page, uint64_t ctl, uint64_t req) {
+    put64(page + 0xb28, ctl);
+    put64(page + 0xb30, 0x0000010100000008ull);
+    put64(page + 0xb28 - 96, req);
+}
+static void unhold(uint64_t page) {
+    put64(page + 0xb28, 0);
+    put64(page + 0xb30, 0);
+}
+
+static int ask(uint64_t ctl) { return player_model_is_players(ctl); }
+
+int main(void) {
+#ifdef _WIN32
+    void *p = VirtualAlloc((void *)(uintptr_t)BASE, SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap((void *)(uintptr_t)BASE, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) p = NULL;
+#endif
+    if (p != (void *)(uintptr_t)BASE) {
+        printf("fatal cannot map the made-up region\n");
+        return 2;
+    }
+    memset(mapped, 1, sizeof mapped);
+
+    // the player on foot, in a cockpit, a party member: holders a few MiB after (or before) their controllers
+    uint64_t on_foot = BASE + 36 * MIB + 0x410, cockpit = BASE + 37 * MIB + 0xc10, member = BASE + 40 * MIB + 0x810;
+    holder(BASE + 36 * MIB + 0x41000, on_foot, request("myAvatar", VTBL));
+    holder(BASE + 37 * MIB + 0xc81000, cockpit, request("cockpit_myAvatar", VTBL));
+    holder(BASE + 37 * MIB, member, request("presetpc0011", VTBL));
+    // a holder too far from its controller to be looked at with it, a holder whose request is not one, one not mapped
+    uint64_t far = BASE + 0x10, wrong = BASE + 50 * MIB, gone = BASE + 51 * MIB;
+    holder(BASE + 34 * MIB, far, request("myAvatar", VTBL));
+    holder(BASE + 50 * MIB + 0x2000, wrong, request("myAvatar", VTBL + 8));
+    holder(BASE + 51 * MIB + 0x3000, gone, request("myAvatar", VTBL));
+    mapped[(51 * MIB + 0x3000) >> 12] = 0;
+    uint64_t none = BASE + 60 * MIB;   // no holder at all
+
+    // too far: not found from its own controller; found once a look near another controller finds it
+    CHECK(ask(far) == PLAYER_MODEL_UNKNOWN, "a holder 34 MiB away was found");
+    PlayerModelCounts c = player_model_counts();
+    CHECK(c.questions == 1 && c.looks == 1 && c.holders == 0, "too far: %u questions, %u looks, %u holders", c.questions, c.looks, c.holders);
+
+    CHECK(ask(on_foot) == PLAYER_MODEL_YES, "on foot: not the player's");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.holders == 4 && c.players == 3, "one look: %u looks, %u holders, %u the player's", c.looks, c.holders, c.players);
+    CHECK(c.far_kib == (0x41000 + 0xb28 - 0x410) / 1024, "the farthest holder: %u KiB", c.far_kib);
+
+    // the holders the first look found answer without another look
+    CHECK(ask(cockpit) == PLAYER_MODEL_YES, "cockpit: not the player's");
+    CHECK(ask(member) == PLAYER_MODEL_NO, "party member: the player's");
+    CHECK(ask(far) == PLAYER_MODEL_YES, "too far, found by another look: not the player's");
+    c = player_model_counts();
+    CHECK(c.questions == 3 && c.looks == 0, "answered from the list: %u questions, %u looks", c.questions, c.looks);
+
+    // no holder, a request that is not one, a holder not mapped: a look each, not known
+    const uint64_t unknown[3] = {none, wrong, gone};
+    for (int i = 0; i < 3; i++) CHECK(ask(unknown[i]) == PLAYER_MODEL_UNKNOWN, "model %d: answered", i);
+    c = player_model_counts();
+    CHECK(c.looks == 3 && c.holders == 4, "not known: %u looks, %u holders", c.looks, c.holders);
+
+    // a model built again at the same address, for someone else: its old holder is gone, its new one is found
+    unhold(BASE + 36 * MIB + 0x41000);
+    holder(BASE + 36 * MIB + 0x99000, on_foot, request("presetpc0099", VTBL));
+    CHECK(ask(on_foot) == PLAYER_MODEL_NO, "built again for someone else: still the player's");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.holders == 4 && c.players == 2, "built again: %u looks, %u holders, %u the player's", c.looks, c.holders, c.players);
+
+    // a holder whose page is no longer mapped is not trusted
+    mapped[(37 * MIB) >> 12] = 0;
+    CHECK(ask(member) == PLAYER_MODEL_UNKNOWN, "a holder in a page no longer mapped answered");
+    mapped[(37 * MIB) >> 12] = 1;
+
+    // more holders near a controller than one look keeps: logged, the rest left out
+    uint64_t crowd = BASE + 8 * MIB, npc = request("presetnpc", VTBL);
+    for (int i = 0; i < 70; i++) holder(BASE + 8 * MIB + (uint64_t)i * 0x1000, crowd + 0x100 + (uint64_t)i * 8, npc);
+    ask(crowd);
+    CHECK(strstr(logbuf, "more than 64 holder records near"), "a look past its cap was not logged");
+
+    // more holders over several looks than the list keeps: logged, the list starts again and still answers. Group g's
+    // 60 holders open the window of a look from its first controller, 32 MiB above them; the groups are asked last to
+    // first, so no look has kept the controller asked for (a look keeps the first holders of the next group too).
+    const uint64_t groups = 5, per = 60, at = BASE + 2 * MIB, step = 256 << 10;
+    for (uint64_t g = 0; g < groups; g++)
+        for (uint64_t i = 0; i < per; i++) holder(at + g * step + i * 0x1000, at + 32 * MIB + g * step + i * 8, npc);
+    player_model_counts();
+    for (uint64_t g = groups; g-- > 0;) CHECK(ask(at + 32 * MIB + g * step) == PLAYER_MODEL_NO, "group %d: answered wrong", (int)g);
+    c = player_model_counts();
+    CHECK(c.looks == groups, "%u looks for %d groups", c.looks, (int)groups);
+    CHECK(strstr(logbuf, "holder records kept: the list starts again"), "a full list was not logged");
+    c = player_model_counts();
+    CHECK(c.holders > 0 && c.holders < 256, "after the list started again: %u holders", c.holders);
+    CHECK(ask(at + 32 * MIB) == PLAYER_MODEL_NO, "group 0 after the list started again: answered wrong");
+
+    printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
+    return failures != 0;
+}

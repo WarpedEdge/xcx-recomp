@@ -1,0 +1,166 @@
+// Which models in the field are the player's own avatar (player_model.h).
+//
+// Every avatar model the game builds has a holder record: the model controller's address, then the word
+// 0x0000010100000008, and 96 bytes before the controller's address a pointer to the request the model was built from.
+// The request's first word is the vtable at main+0x1c4a368 and its name is inline at +0x20: "myAvatar" for the player
+// on foot, "cockpit_myAvatar" in a Skell's cockpit, another name for a party member or a hired avatar. Each holder
+// record sits 0xb28 bytes into a 4 KiB page of the alias region, a few MiB after its controller (docs/character-
+// creator-beards.md, "The field", has the distances measured). Nothing points from a controller to its holder, so a
+// controller not known yet is looked for by reading that word of the mapped pages within NEAR_BYTES of it
+// (mem_alias_runs: the memory lock is held for a few thousand pages at a time, so the game cannot unmap a page while it
+// is read, and never waits long). A holder farther away is not found: that model is not known, and keeps the game's
+// own look.
+//
+// Every holder found is kept, the player's and the others', sorted by controller, and is read again before it answers
+// (it still holds that controller and the same request: a model built later at the same address has a holder of its
+// own).
+#include "player_model.h"
+#include "host.h"
+#include "platform/platform.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define MAIN_BASE 0x7000000000ull
+#define REQUEST_VTBL (MAIN_BASE + 0x1c4a368)
+#define HOLDER_TAG 0x0000010100000008ull
+#define HOLDER_IN_PAGE 0xb28               // the controller word of a holder record, in its 4 KiB page
+#define HOLDER_REQUEST 96                  // the request pointer sits this far before the controller word
+#define REQUEST_NAME 0x20
+#define NAME_BYTES 40
+#define PLAYER_NAME "myAvatar"             // in both of the player's request names
+#define NEAR_BYTES (32ull << 20)           // a look reads this far on either side of the controller
+#define LOOK_MAX 64                        // holder records one look keeps
+#define HOLDERS_MAX 256                    // holder records the list keeps
+
+typedef struct { uint64_t ctl, holder, req; int players; } Holder;
+
+static Holder list[HOLDERS_MAX];          // under list_lock, sorted by ctl
+static int list_n;
+static PlatMutex list_lock = PLAT_MUTEX_INIT;
+static PlayerModelCounts counts;
+
+static void count(uint32_t *c, uint32_t n) { __atomic_fetch_add(c, n, __ATOMIC_RELAXED); }
+
+static int by_ctl(const void *a, const void *b) {
+    uint64_t x = ((const Holder *)a)->ctl, y = ((const Holder *)b)->ctl;
+    return x < y ? -1 : x > y;
+}
+
+// The request at req names the player's model (1) or another (0); -1 when req is not a request. A read that fails
+// instead of faulting: the request may sit outside the alias region.
+static int request_players(uint64_t req) {
+    uint8_t buf[REQUEST_NAME + NAME_BYTES];
+    uint64_t vtbl;
+    count(&counts.reads, 1);
+    if (!req || (req & 7) || req >= RT_ADDRESS_LIMIT || !plat_mem_read(req, buf, sizeof buf)) return -1;
+    memcpy(&vtbl, buf, sizeof vtbl);
+    if (vtbl != REQUEST_VTBL) return -1;
+    char name[NAME_BYTES + 1];
+    memcpy(name, buf + REQUEST_NAME, NAME_BYTES);
+    name[NAME_BYTES] = 0;
+    return strstr(name, PLAYER_NAME) != NULL;
+}
+
+typedef struct { Holder *out; int n, cap, over; } Finds;
+
+static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory lock: a run of mapped pages
+    Finds *f = ctx;
+    uint64_t end = a + n;
+    count(&counts.pages, (uint32_t)(n / 0x1000));
+    for (uint64_t at = a + HOLDER_IN_PAGE; at + 16 <= end; at += 0x1000) {   // runs start on a page
+        if (LD64(at + 8) != HOLDER_TAG) continue;
+        uint64_t ctl = LD64(at);
+        if (!ctl || (ctl & 7) || ctl >= RT_ADDRESS_LIMIT) continue;
+        if (f->n == f->cap) {
+            f->over++;
+            continue;
+        }
+        f->out[f->n++] = (Holder){ctl, at, LD64(at - HOLDER_REQUEST), 0};
+    }
+}
+
+// The holder records within NEAR_BYTES of ctl whose request is one. Requests are read once the memory lock is let go.
+static int look(uint64_t ctl, Holder *out) {
+    uint64_t page = ctl & ~0xfffull, lo = page > NEAR_BYTES ? page - NEAR_BYTES : 0;
+    Finds f = {out, 0, LOOK_MAX, 0};
+    mem_alias_runs(lo, page + NEAR_BYTES, find_run, &f);
+    if (f.over) rt_log("player model: more than %d holder records near %#llx; %d are left out", LOOK_MAX, (unsigned long long)ctl, f.over);
+    int n = 0;
+    for (int i = 0; i < f.n; i++) {
+        int p = request_players(out[i].req);
+        if (p < 0) continue;
+        out[i].players = p;
+        out[n++] = out[i];
+        if (out[i].ctl == ctl) {
+            uint64_t d = out[i].holder > ctl ? out[i].holder - ctl : ctl - out[i].holder;
+            uint32_t kib = (uint32_t)(d >> 10), was = __atomic_load_n(&counts.far_kib, __ATOMIC_RELAXED);
+            while (kib > was && !__atomic_compare_exchange_n(&counts.far_kib, &was, kib, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        }
+    }
+    return n;
+}
+
+// Into the list, each replacing its controller's. A list that could fill up with them starts again first, so one look's
+// holders are all kept (n is at most LOOK_MAX, well under HOLDERS_MAX).
+static void add(const Holder *h, int n) {
+    plat_mutex_lock(&list_lock);
+    if (list_n + n > HOLDERS_MAX) {
+        rt_log("player model: %d holder records kept: the list starts again", list_n);
+        list_n = 0;
+    }
+    for (int i = 0; i < n; i++) {
+        Holder *at = bsearch(&h[i], list, (size_t)list_n, sizeof list[0], by_ctl);
+        if (at) {
+            *at = h[i];
+            continue;
+        }
+        int k = list_n;
+        while (k > 0 && list[k - 1].ctl > h[i].ctl) k--;
+        memmove(list + k + 1, list + k, sizeof list[0] * (size_t)(list_n - k));
+        list[k] = h[i];
+        list_n++;
+    }
+    plat_mutex_unlock(&list_lock);
+}
+
+static int lookup(uint64_t ctl, Holder *out) {
+    Holder key = {ctl, 0, 0, 0};
+    plat_mutex_lock(&list_lock);
+    const Holder *h = bsearch(&key, list, (size_t)list_n, sizeof list[0], by_ctl);
+    if (h) *out = *h;
+    plat_mutex_unlock(&list_lock);
+    return h != NULL;
+}
+
+static int holder_holds(const Holder *h) {   // the record still holds its controller and its request
+    uint64_t rec[HOLDER_REQUEST / 8 + 2];
+    if (!mem_alias_read(h->holder - HOLDER_REQUEST, rec, sizeof rec)) return 0;
+    return rec[0] == h->req && rec[HOLDER_REQUEST / 8] == h->ctl && rec[HOLDER_REQUEST / 8 + 1] == HOLDER_TAG;
+}
+
+int player_model_is_players(uint64_t ctl) {
+    count(&counts.questions, 1);
+    Holder h, near[LOOK_MAX];
+    if (lookup(ctl, &h) && holder_holds(&h)) return h.players;
+    uint64_t t0 = plat_now_ns();
+    add(near, look(ctl, near));
+    count(&counts.looks, 1);
+    count(&counts.look_us, (uint32_t)((plat_now_ns() - t0) / 1000));
+    return lookup(ctl, &h) && holder_holds(&h) ? h.players : PLAYER_MODEL_UNKNOWN;
+}
+
+PlayerModelCounts player_model_counts(void) {
+    PlayerModelCounts c;
+    c.questions = __atomic_exchange_n(&counts.questions, 0, __ATOMIC_RELAXED);
+    c.looks = __atomic_exchange_n(&counts.looks, 0, __ATOMIC_RELAXED);
+    c.look_us = __atomic_exchange_n(&counts.look_us, 0, __ATOMIC_RELAXED);
+    c.pages = __atomic_exchange_n(&counts.pages, 0, __ATOMIC_RELAXED);
+    c.reads = __atomic_exchange_n(&counts.reads, 0, __ATOMIC_RELAXED);
+    c.far_kib = __atomic_load_n(&counts.far_kib, __ATOMIC_RELAXED);
+    plat_mutex_lock(&list_lock);
+    c.holders = (uint32_t)list_n;
+    c.players = 0;
+    for (int i = 0; i < list_n; i++) c.players += (uint32_t)list[i].players;
+    plat_mutex_unlock(&list_lock);
+    return c;
+}
