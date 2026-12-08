@@ -140,10 +140,10 @@ static int holder_holds(const Holder *h) {   // the record still holds its contr
 
 int player_model_is_players(uint64_t ctl) {
     count(&counts.questions, 1);
-    Holder h, near[LOOK_MAX];
+    Holder h, close_by[LOOK_MAX];
     if (lookup(ctl, &h) && holder_holds(&h)) return h.players;
     uint64_t t0 = plat_now_ns();
-    add(near, look(ctl, near));
+    add(close_by, look(ctl, close_by));
     count(&counts.looks, 1);
     count(&counts.look_us, (uint32_t)((plat_now_ns() - t0) / 1000));
     return lookup(ctl, &h) && holder_holds(&h) ? h.players : PLAYER_MODEL_UNKNOWN;

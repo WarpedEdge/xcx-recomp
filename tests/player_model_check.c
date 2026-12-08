@@ -110,15 +110,15 @@ int main(void) {
     holder(BASE + 37 * MIB + 0xc81000, cockpit, request("cockpit_myAvatar", VTBL));
     holder(BASE + 37 * MIB, member, request("presetpc0011", VTBL));
     // a holder too far from its controller to be looked at with it, a holder whose request is not one, one not mapped
-    uint64_t far = BASE + 0x10, wrong = BASE + 50 * MIB, gone = BASE + 51 * MIB;
-    holder(BASE + 34 * MIB, far, request("myAvatar", VTBL));
+    uint64_t distant = BASE + 0x10, wrong = BASE + 50 * MIB, gone = BASE + 51 * MIB;
+    holder(BASE + 34 * MIB, distant, request("myAvatar", VTBL));
     holder(BASE + 50 * MIB + 0x2000, wrong, request("myAvatar", VTBL + 8));
     holder(BASE + 51 * MIB + 0x3000, gone, request("myAvatar", VTBL));
     mapped[(51 * MIB + 0x3000) >> 12] = 0;
     uint64_t none = BASE + 60 * MIB;   // no holder at all
 
     // too far: not found from its own controller; found once a look near another controller finds it
-    CHECK(ask(far) == PLAYER_MODEL_UNKNOWN, "a holder 34 MiB away was found");
+    CHECK(ask(distant) == PLAYER_MODEL_UNKNOWN, "a holder 34 MiB away was found");
     PlayerModelCounts c = player_model_counts();
     CHECK(c.questions == 1 && c.looks == 1 && c.holders == 0, "too far: %u questions, %u looks, %u holders", c.questions, c.looks, c.holders);
 
@@ -130,7 +130,7 @@ int main(void) {
     // the holders the first look found answer without another look
     CHECK(ask(cockpit) == PLAYER_MODEL_YES, "cockpit: not the player's");
     CHECK(ask(member) == PLAYER_MODEL_NO, "party member: the player's");
-    CHECK(ask(far) == PLAYER_MODEL_YES, "too far, found by another look: not the player's");
+    CHECK(ask(distant) == PLAYER_MODEL_YES, "too far, found by another look: not the player's");
     c = player_model_counts();
     CHECK(c.questions == 3 && c.looks == 0, "answered from the list: %u questions, %u looks", c.questions, c.looks);
 
