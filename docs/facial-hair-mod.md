@@ -2,9 +2,9 @@
 
 `tools/beard_mod.py` builds a loose RomFS mod from your own game files. It rewrites the head models of the seven male creator faces so that every face carries the same list of mustache and beard styles: 4 mustaches and 8 beards. Without it, faces 0 to 2 have no (or only half) facial hair, and faces 3 to 6 have one shape of each.
 
-The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. A game build that doesn't turn them off shows all twelve at once on every male head that uses these seven files, hired avatars and NPCs included. Install the mod on a build that controls the numbered components.
+The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. A game build that doesn't turn them off shows all twelve at once on every male head that uses these seven files, hired avatars and NPCs included. Builds lifted with `gen.py --avatar-hair-hook` control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)); release builds do not pass that flag. A build without the hooks leaves a mod folder that holds `facial-hair-styles.txt` out of the enabled mods and says so in the log.
 
-The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it"). A build without that control is not affected until you do.
+The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it").
 
 The output holds parts of the game's models, so it stays on your machine. Don't commit it or share it.
 
@@ -61,7 +61,7 @@ The defaults are the ones the styles were tuned with. `python tools/beard_mod.py
 
 ## Installing it
 
-Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and add the folder's name as a line of `mods/romfs-enabled.txt`. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. See [installer.md](installer.md) for the mod manager and priorities.
+Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and add the folder's name as a line of `mods/romfs-enabled.txt`. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. The game reads the manifest again when the list changes. See [installer.md](installer.md) for the mod manager and priorities.
 
 ## The style list
 

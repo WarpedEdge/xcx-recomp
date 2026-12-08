@@ -1,6 +1,6 @@
 # Character creator: hairstyles
 
-How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle cut for the avatar's gender is listed on every face. [game-data-tables.md](game-data-tables.md) explains how the game's tables were read.
+How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle cut for the avatar's gender is listed on every face. [game-data-tables.md](game-data-tables.md) explains how the game's tables were read. The Mustache and Beard rows are in [character-creator-beards.md](character-creator-beards.md).
 
 Status: the tables and code were read for the 2.0.0 `main`. The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`; release builds do not pass it, so players see nothing of this yet. Checked in the game on Linux by scripted input; nothing was run on Windows or with a real pad.
 
