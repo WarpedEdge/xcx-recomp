@@ -29,7 +29,7 @@ Hairstyles per face (the game's own lists) and which preset wears which face. Th
 
 Every hairstyle cut for the avatar's gender is listed on every face: the male faces list the 59 male hairstyles, the female faces the 63 female ones, in row order, each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice.
 
-The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`. Release builds do not pass it.
+The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook` (`tools/dev_build.py --avatar-hair-hook` passes it). Release builds do not pass it.
 
 - `avatar_hair_avt` (entry of the AvtChrID getter `main+0x54674c`): while the creator is up, a row cut for the gender of the face in `UI+0x7c8` answers that face, and the getter returns at once. Every reader then counts the row as the face's own, so the grid's items, the loader's start position, the pick and the stored ResourceID all follow without further hooks. Story rows, the other gender's rows and any call outside the creator are left to the game.
 - `avatar_hair_setcursor` (entry of the set-cursor `main+0x5ac570`): for the Hair grid a scroll flag of 0 becomes 1. The game's own lists fit one page; a worn hairstyle further down the longer list would otherwise start off screen.
