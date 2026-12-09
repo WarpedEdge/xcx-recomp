@@ -361,7 +361,36 @@ static void check_fit(void) {
     ticks += 1;
     CHECK(unchanged(fhair, elem(ftbl, 1)), "the creator gone: the female hair is still fitted");
 
-    void *bufs[] = {rig[0], rig[1], nan_rig, ftbl, mtbl, htbl, fhair, mhair, head};
+    // with both skeletons kept and the creator closed, the pose hook does nothing: a changed male body is not read
+    uint8_t *taller = make_rig_head(0, head_y[0] + 0.005);
+    pose(taller);
+    CHECK(kept_logs == 2, "the creator closed: the pose hook read a skeleton");
+    // the close cleared the other gender's mark: a creator opened again on the same face with its own hairstyle on show
+    // fits nothing, and the same other-gender hairstyle as before is fitted again
+    ticks += 1;
+    creator_ui_seen(A(ui));
+    show(3, 30);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "reopened creator, own hairstyle: the female hair is fitted");
+    show(3, 100);
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "reopened creator: the female hair is not fitted");
+    ticks += CREATOR_UI_LIVE_TICKS;
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "closed again: the female hair is still fitted");
+    ticks += 1;
+    creator_ui_seen(A(ui));
+    show(3, 100);
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "reopened on the same face and hairstyle: the female hair is not fitted");
+    // while the creator is up the pose hook reads again
+    pose(taller);
+    CHECK(kept_logs == 3, "creator up: the changed male body was not kept");
+    // closed with no bind hook call in between: the pose hook clears the mark, so a creator opened again on the same face
+    // with its own hairstyle on show fits nothing
+    ticks += CREATOR_UI_LIVE_TICKS;
+    pose(taller);
+    ticks += 1;
+    creator_ui_seen(A(ui));
+    show(3, 30);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "closed, then only posed: the reopened creator fits the female hair");
+    void *bufs[] = {rig[0], rig[1], nan_rig, taller, ftbl, mtbl, htbl, fhair, mhair, head};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

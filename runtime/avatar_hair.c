@@ -313,6 +313,26 @@ typedef struct { int n, head; M4 world[RIG_MAX_BONES]; uint32_t name[RIG_MAX_BON
 static PlatMutex fit_lock = PLAT_MUTEX_INIT;
 static Rig *kept[2];        // the male and the female wearer's skeleton; replaced under fit_lock, read atomically outside it
 static uint32_t kept_gen;   // bumped with every change of kept
+static int creator_was_up;  // avatar_hair_tick ran since the skeletons were kept
+static int fit_closed;      // fit_word was cleared at the creator's close; avatar_hair_tick starts over
+
+// What the fit depends on besides the model, published by avatar_hair_tick (the game's thread) in one word for the palette
+// builder's threads: the hairstyle on show (bits 0 to 7), the face (8 to 15), whether a hairstyle of the other gender was on
+// show for this face (bit 16), and a generation bumped at every change (32 and up).
+static uint64_t fit_word;
+#define FIT_ROW(w) ((uint32_t)(w) & 0xffu)
+#define FIT_FACE(w) ((uint32_t)((w) >> 8) & 0xffu)
+#define FIT_CROSS(w) ((uint32_t)((w) >> 16) & 1u)
+
+// When the creator has closed (creator_ui() reads 0), forgets what it showed: fit_word w goes to 0, so the bind hook returns
+// at its first check from then on, and avatar_hair_tick publishes the next creator's hairstyle afresh. A word published
+// meanwhile by a reopened creator is kept. 1 when the creator is closed.
+static int fit_word_close(uint64_t w) {
+    if (creator_ui()) return 0;
+    if (w && __atomic_compare_exchange_n(&fit_word, &w, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&fit_closed, 1, __ATOMIC_RELEASE);
+    return 1;
+}
 #define RIG_SEEN 32
 static struct { uint64_t rig; uint32_t print; } rig_seen[RIG_SEEN];   // skeletons already read, by address and fingerprint
 static unsigned rig_seen_next;
@@ -360,10 +380,17 @@ static int rig_same(const Rig *a, const Rig *b) {
     return a->n == b->n && !memcmp(a->world, b->world, (size_t)a->n * sizeof(M4)) && !memcmp(a->name, b->name, (size_t)a->n * sizeof(uint32_t));
 }
 
-// Not gated on the creator: the game poses the creator's bodies on the preset screen, before the creator's UI object exists,
-// and not again while the creator is up. Keeping a copy changes nothing in the game.
+// The game poses the creator's bodies on the preset screen, before the creator's UI object exists, and not again while the
+// creator is up, so the copies are taken there. Once both are kept and a creator that was up has closed, the hook returns
+// at once: the skeleton files do not change. Before that it clears the creator's hairstyle word at the close. Keeping a
+// copy changes nothing in the game.
 void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
     if (!fit_on()) return;
+    uint64_t w = __atomic_load_n(&fit_word, __ATOMIC_ACQUIRE);
+    if (w) fit_word_close(w);
+    if (__atomic_load_n(&creator_was_up, __ATOMIC_ACQUIRE) && __atomic_load_n(&kept[0], __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&kept[1], __ATOMIC_ACQUIRE) && !creator_ui())
+        return;
     uint64_t skin = LD64(wrap), data = skin ? LD64(skin + 0x40) : 0;
     if (!data || LD32(data) != MODEL_MAGIC) return;
     uint64_t sub = LD64(chr + 0x28), cand[3] = {LD64(chr + 0x300), LD64(chr + 0x2f8), sub ? LD64(sub + 8) : 0}, rig = 0;
@@ -410,6 +437,7 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
             old = kept[g];
             __atomic_store_n(&kept[g], r, __ATOMIC_RELEASE);
             kept_gen++;
+            __atomic_store_n(&creator_was_up, 0, __ATOMIC_RELEASE);
             r = NULL;
         }
         plat_mutex_unlock(&fit_lock);
@@ -420,14 +448,6 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
 }
 
 // ---- the hairstyle on show
-//
-// What the fit depends on besides the model, published by avatar_hair_tick (the game's thread) in one word for the palette
-// builder's threads: the hairstyle on show (bits 0 to 7), the face (8 to 15), whether a hairstyle of the other gender was on
-// show for this face (bit 16), and a generation bumped at every change (32 and up).
-static uint64_t fit_word;
-#define FIT_ROW(w) ((uint32_t)(w) & 0xffu)
-#define FIT_FACE(w) ((uint32_t)((w) >> 8) & 0xffu)
-#define FIT_CROSS(w) ((uint32_t)((w) >> 16) & 1u)
 
 // The hairstyle on show: the one under the grid's cursor while the grid has the focus (the creator previews it), else the
 // worn one.
@@ -444,6 +464,8 @@ static uint32_t shown_row(uint64_t ui, uint32_t face) {
 void avatar_hair_tick(uint64_t ui) {
     static uint32_t face_was = ~0u, row_was = ~0u, gen;
     static int cross;
+    __atomic_store_n(&creator_was_up, 1, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&fit_closed, 0, __ATOMIC_ACQ_REL)) face_was = row_was = ~0u, cross = 0;
     uint32_t face = LD32(ui + CREATOR_UI_FACE), row = face < FACES ? shown_row(ui, face) : 0;
     if (face == face_was && row == row_was) return;
     if (face != face_was) cross = 0;
@@ -542,7 +564,9 @@ static int fit_bone(uint64_t tbl, uint64_t elem, uint64_t head_el, const Rig *wr
 
 void avatar_hair_ibind(Cpu *c, uint64_t skin, uint64_t elem) {
     uint64_t w = __atomic_load_n(&fit_word, __ATOMIC_ACQUIRE);
-    if (!FIT_CROSS(w) || !creator_ui() || !fit_on()) return;   // nothing of the other gender on show for this face
+    if (!FIT_CROSS(w)) return;   // nothing of the other gender on show for this face
+    if (fit_word_close(w)) return;
+    if (!fit_on()) return;
     uint32_t face = FIT_FACE(w), row = FIT_ROW(w);
     int female = face_gender(face);
     float now[16];
