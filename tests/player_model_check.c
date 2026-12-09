@@ -152,11 +152,13 @@ int main(void) {
     CHECK(ask(member) == PLAYER_MODEL_UNKNOWN, "a holder in a page no longer mapped answered");
     mapped[(37 * MIB) >> 12] = 1;
 
-    // more holders near a controller than one look keeps: logged, the rest left out
+    // more holders near a controller than one look keeps: logged, the rest left out. The controller asked about has its
+    // holder after all 70 others in address order, and keeps it
     uint64_t crowd = BASE + 8 * MIB, npc = request("presetnpc", VTBL);
     for (int i = 0; i < 70; i++) holder(BASE + 8 * MIB + (uint64_t)i * 0x1000, crowd + 0x100 + (uint64_t)i * 8, npc);
-    ask(crowd);
-    CHECK(strstr(logbuf, "more than 64 holder records near"), "a look past its cap was not logged");
+    holder(BASE + 8 * MIB + 70 * 0x1000, crowd, request("myAvatar", VTBL));
+    CHECK(ask(crowd) == PLAYER_MODEL_YES, "in a crowd of 70 holders: its own holder was left out");
+    CHECK(strstr(logbuf, "too many holder records near"), "a look past its cap was not logged");
 
     // more holders over several looks than the list keeps: logged, the list starts again and still answers. Group g's
     // 60 holders open the window of a look from its first controller, 32 MiB above them; the groups are asked last to

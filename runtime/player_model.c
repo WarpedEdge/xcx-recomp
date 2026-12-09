@@ -30,6 +30,7 @@
 #define PLAYER_NAME "myAvatar"             // in both of the player's request names
 #define NEAR_BYTES (32ull << 20)           // a look reads this far on either side of the controller
 #define LOOK_MAX 64                        // holder records one look keeps
+#define ASKED_MAX 2                        // of them kept for the controller asked about, whatever comes first
 #define HOLDERS_MAX 256                    // holder records the list keeps
 
 typedef struct { uint64_t ctl, holder, req; int players; } Holder;
@@ -61,7 +62,10 @@ static int request_players(uint64_t req) {
     return strstr(name, PLAYER_NAME) != NULL;
 }
 
-typedef struct { Holder *out; int n, cap, over; } Finds;
+// The pages are read in address order and the requests only afterwards, so a crowd of other models' holders below the
+// one asked about would fill the look before it is reached: the controller asked about has ASKED_MAX places of its own,
+// every other controller shares the rest.
+typedef struct { Holder *out; uint64_t asked; int n, asked_n, others, over; } Finds;
 
 static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory lock: a run of mapped pages
     Finds *f = ctx;
@@ -71,10 +75,12 @@ static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory 
         if (LD64(at + 8) != HOLDER_TAG) continue;
         uint64_t ctl = LD64(at);
         if (!ctl || (ctl & 7) || ctl >= RT_ADDRESS_LIMIT) continue;
-        if (f->n == f->cap) {
+        int *kept = ctl == f->asked ? &f->asked_n : &f->others;
+        if (*kept == (ctl == f->asked ? ASKED_MAX : LOOK_MAX - ASKED_MAX)) {
             f->over++;
             continue;
         }
+        ++*kept;
         f->out[f->n++] = (Holder){ctl, at, LD64(at - HOLDER_REQUEST), 0};
     }
 }
@@ -82,9 +88,9 @@ static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory 
 // The holder records within NEAR_BYTES of ctl whose request is one. Requests are read once the memory lock is let go.
 static int look(uint64_t ctl, Holder *out) {
     uint64_t page = ctl & ~0xfffull, lo = page > NEAR_BYTES ? page - NEAR_BYTES : 0;
-    Finds f = {out, 0, LOOK_MAX, 0};
+    Finds f = {out, ctl, 0, 0, 0, 0};
     mem_alias_runs(lo, page + NEAR_BYTES, find_run, &f);
-    if (f.over) rt_log("player model: more than %d holder records near %#llx; %d are left out", LOOK_MAX, (unsigned long long)ctl, f.over);
+    if (f.over) rt_log("player model: too many holder records near %#llx: %d kept, %d left out", (unsigned long long)ctl, f.n, f.over);
     int n = 0;
     for (int i = 0; i < f.n; i++) {
         int p = request_players(out[i].req);
