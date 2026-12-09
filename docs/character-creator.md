@@ -1,8 +1,6 @@
 # Character creator: hairstyles
 
-How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle of both genders is listed on every face, and a hair cut for the other gender is fitted to the wearer's head. [game-data-tables.md](game-data-tables.md) explains how the game's tables were read.
-
-Status: the tables and code were read for the 2.0.0 `main`. The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`; release builds do not pass it, so players see nothing of this yet. Checked in the game on Linux by scripted input; nothing was run on Windows or with a real pad.
+How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle of both genders is listed on every face, and a hair cut for the other gender is fitted to the wearer's head. [game-data-tables.md](game-data-tables.md) explains how the game's tables are read. Offsets are for the 2.0.0 `main`.
 
 ## How the game builds the list
 
@@ -29,7 +27,9 @@ Hairstyles per face (the game's own lists) and which preset wears which face. Th
 
 ## What this port changes
 
-Every hairstyle of both genders is listed on every face: 122 hairstyles, the wearer's gender first (59 male or 63 female), then the other gender's, each half in row order and each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice; in the runs it sat on the head with no fitting. A hair of the other gender is cut for the other skeleton and is fitted ("Fit of a hair cut for the other gender" below).
+Every hairstyle of both genders is listed on every face: 122 hairstyles, the wearer's gender first (59 male or 63 female), then the other gender's, each half in row order and each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice. A hair of the other gender is cut for the other skeleton and is fitted ("Fit of a hair cut for the other gender" below).
+
+The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`. Release builds do not pass it.
 
 - `avatar_hair_avt` (entry of the AvtChrID getter `main+0x54674c`): while the creator is up, a creator row (rows 1 to 113 and 133 to 141) answers the face in `UI+0x7c8`, and the getter returns at once. Every reader then counts the row as the face's own, so the grid's items, the loader's start position, the pick and the stored ResourceID all follow. Story rows and any call outside the creator are left to the game.
 - `avatar_hair_items` (after `main+0x76de70`, where the item loop has built the grid's items in row order and is about to hand the worn position in w1 to the set-cursor): the items are put in the grid's order, and each item of the other gender gets the other value of the gender word as its flags (`+8`). The cell pane picks its sub-pane by the item's kind and flags (`main+0x5a8400`, called from the item setter `main+0x5ac2b0`), so those cells are drawn from the other gender's icon sheet: the game's own icon of the row, with nothing drawn over it. The game uploads that sheet when a cell of it is first drawn. The hook then stores the worn hairstyle's position in the new order to `UI+0x70c` and returns it for w1. Items that are not the full list in row order are left alone.
@@ -58,13 +58,4 @@ Measured with temporary counters on an i7-12700K, 60 frames a second, the counte
 
 The fit is the creator's only. A hairstyle of the other gender worn in the field keeps the hair's own bind there and floats or sinks; the field's fit is a later piece.
 
-## Tests
-
-- `tests/avatar_hair_check.py` builds `tests/avatar_hair_check.c` with `runtime/avatar_hair.c` and `runtime/creator_ui.c` and runs the hooks on a made-up UI object: which rows each face lists, the grid's order, flags and worn position on six faces, the Style row's flags, the scroll flag, and that nothing is answered before the creator is seen or after it is gone. For the fit it builds a male and a female skeleton and hair models of both genders: the binds a female hair gets on a male head (a matched bone, the cap, a side lock and a bone the skeleton lacks), a male hair with and without a table entry on a female head, a head model and a same-gender hair left alone, and nothing fitted after a face change, outside the creator or with `XCX_HAIR_FIT=0`.
-- `tests/hook_sites_test.py` checks the sites' instruction words and that a patch on a hooked entry is refused.
-- In the game, by a frame-numbered input script (`XCX_INPUT_SCRIPT`) from New Game to the Hair tab, on male face 0 and female face 7: the other gender's hairstyles after the wearer's with the game's icons, a hairstyle of the other gender previewed and picked with the fit on, the fit kept while the discard question is up, after Cancel, after B, after a change of tab and after reopening the grid (cursor and check mark on the picked hairstyle), and the same-gender hairstyles unchanged.
-
-## Open
-
-- Not checked: Windows, a real pad, the field's avatar editing (where the constructor's loader run is the case the loader-entry hook covers), an avatar loaded from the creator's own avatar save menu (`avatarmakedata`).
-- A hairstyle of the other gender worn in the field is not fitted yet.
+`tests/avatar_hair_check.py` runs the hooks on a made-up UI object; `tests/hook_sites_test.py` checks the sites.
