@@ -18,7 +18,7 @@ void rt_log(const char *fmt, ...) { (void)fmt; }
 const char *cfg_get(const char *name) { return getenv(name); }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
-static int ui_page_gone;   // the UI object's first page is given back (the creator closed)
+static int ui_page_gone;   // the page of the UI object's state word is given back (the creator closed)
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -29,7 +29,8 @@ static _Alignas(16) uint8_t grid[0x900], other_grid[16], cats[0x4b0];
 
 int plat_mem_state(uint64_t addr, uint64_t limit, uint64_t *end) {
     *end = limit;
-    return ui_page_gone && addr == (A(ui) & ~0xfffull) ? PLAT_MEM_FREE : PLAT_PROT_RW;
+    // the state word's page, not the object's first: ui is only 16-byte aligned, so the word may lie on the next page
+    return ui_page_gone && addr == ((A(ui) + CREATOR_UI_STATE) & ~0xfffull) ? PLAT_MEM_FREE : PLAT_PROT_RW;
 }
 
 static void put16(uint8_t *at, uint16_t v) { memcpy(at, &v, 2); }
