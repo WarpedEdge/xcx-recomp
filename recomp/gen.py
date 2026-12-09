@@ -1018,6 +1018,12 @@ def main():
         main = Module('main', args.exefs / 'main', next(b for n, b, _ in mods if n == 'main'), 'c')
         beard_hooks = avatar_beard.verified(main)
         del main
+        if not beard_hooks:
+            print('avatar beard: main is not the verified 2.0.0 build, AVATAR_BEARD_HOOKS 0 (facial hair head mods '
+                  'are left out)', file=sys.stderr, flush=True)
+    elif args.avatar_hair_hook:
+        print('avatar beard: main is not in --modules, AVATAR_BEARD_HOOKS 0 (facial hair head mods are left out)',
+              file=sys.stderr, flush=True)
     write_if_changed(args.out / 'avatar_beard_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define AVATAR_BEARD_HOOKS ' + str(int(beard_hooks)) + '\n')
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     load_menu.validate_patches(table)
