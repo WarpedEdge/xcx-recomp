@@ -2,7 +2,7 @@
 
 What the Mustache and Beard rows of the creator's Hair tab do with the facial hair head mod installed, how the game draws and stores facial hair, and what the hooks cost. The head mod itself is in [facial-hair-mod.md](facial-hair-mod.md); hairstyles and the creator's UI object are in [character-creator.md](character-creator.md). All addresses are offsets in the 2.0.0 `main`.
 
-Status: the hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`; release builds do not pass it, so players see nothing of this yet. Checked in the game on Linux by scripted input on male faces 0 and 3, with and without the mod, and on a build without the flag; nothing was run on Windows, with a real pad, or on the other male faces. The field (the avatar after the creator) is not part of this: it shows the game's own facial hair, with the mod's numbered styles off.
+The hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`) exist only in builds lifted with `gen.py --avatar-hair-hook` from the 2.0.0 `main`. They cover the creator alone: the field (the avatar after the creator) shows the game's own facial hair, with the mod's numbered styles off.
 
 ## What the player gets
 
@@ -32,6 +32,7 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 - **Components.** Each time the loop sets a `hige` component, the hook sets the head's whole list: on the creator's avatar the numbered component of the item picked or under the cursor is 1 and every other `hige` component is 0, the game's own included. On any other model the numbered components are 0 and the game's own are left to the game, so a hired avatar or NPC on the same head file never shows every style at once.
 - **Records.** The record loader's hook tells a preset, an edit and a saved avatar apart. A record that differs from the last in at most 6 bytes (a slider step) is the player's edit and keeps the picks. The first record that differs in more after the base selection is the preset the player chose and starts with what it says: a face's own style (faces 3 to 6) or style 1 when its bit is on. Any later record that differs in more is a saved avatar, which gets its line of the picks file, or the same avatar with another hairstyle, which keeps the picks. Records the game loads while the cursor is on an item are previews and change nothing.
 - Going back to the base selection clears everything.
+- With the test hooks on, test key `XCX_BEARD_TRACE=1` logs the picks, the records loaded, what the avatar draws, and every 600 ticks how often the hooks ran.
 
 ## The picks file
 
@@ -57,12 +58,4 @@ The manifest is read once at start and again only when the enabled mods change (
 
 ## A mod without the hooks
 
-The numbered components start visible, so the head mod on a build without these hooks would show every style at once on every male head. `runtime/romfs_mods.c` leaves a mod folder that holds `facial-hair-styles.txt` out of the enabled mods on such a build and logs `... is a facial hair head mod, and this build has no facial hair hooks: left out`. The build knows it has the hooks from `avatar_beard_config.h`, which `gen.py` writes next to the generated code (`AVATAR_BEARD_HOOKS`: 1 with `--avatar-hair-hook` on the verified 2.0.0 `main`).
-
-## Tests
-
-- `python tests/avatar_beard_check.py`: the hooks on a made-up UI object, controller and head, with a real mod folder and profile under `build/test`. It covers the manifest (counts, limits, version, long lines, read again on a list change), the counts and ids, picks, loads, renames, the picks file's order, eviction, skipped lines and refused files, the component sweep on the creator's avatar and on another model, the cursor, `HigeType`, and the mod taken away.
-- `python tests/romfs_mods_test.py`: a facial hair head mod is left out of a build without the hooks; the same folder without its manifest is served.
-- `python tests/hook_sites_test.py`: every hooked instruction and the patch refusal.
-- Test key `XCX_BEARD_TRACE=1` (needs the test hooks): logs the picks, the records loaded, what the avatar draws, and every 600 ticks how often the hooks ran.
-- In the game: the tools repository's `scenarios/creator_shots.py` starts in the creator with a frame-numbered input script and a mod folder (which needs a `romfs-enabled.txt` naming the mod).
+The numbered components start visible, so the head mod on a build without these hooks would show every style at once on every male head. `runtime/romfs_mods.c` leaves a mod folder that holds `facial-hair-styles.txt` out of the enabled mods on such a build and logs `... is a facial hair head mod, and this build has no facial hair hooks: left out`. The build knows it has the hooks from `avatar_beard_config.h`, which `gen.py` writes next to the generated code (`AVATAR_BEARD_HOOKS`: 1 with `--avatar-hair-hook` on the verified 2.0.0 `main`). When the flag is given but the lift leaves `main` out or `main` is not the verified 2.0.0 one, `gen.py` writes 0 and prints why.
