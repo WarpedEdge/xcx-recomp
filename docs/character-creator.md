@@ -1,8 +1,6 @@
 # Character creator: hairstyles
 
-How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle cut for the avatar's gender is listed on every face. [game-data-tables.md](game-data-tables.md) explains how the game's tables were read.
-
-Status: the tables and code were read for the 2.0.0 `main`. The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`; release builds do not pass it, so players see nothing of this yet. Checked in the game on Linux by scripted input; nothing was run on Windows or with a real pad.
+How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle cut for the avatar's gender is listed on every face. [game-data-tables.md](game-data-tables.md) explains how the game's tables are read. Offsets are for the 2.0.0 `main`.
 
 ## How the game builds the list
 
@@ -29,19 +27,12 @@ Hairstyles per face (the game's own lists) and which preset wears which face. Th
 
 ## What this port changes
 
-Every hairstyle cut for the avatar's gender is listed on every face: the male faces list the 59 male hairstyles, the female faces the 63 female ones, in row order, each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice; in the runs it sat on the head with no fitting.
+Every hairstyle cut for the avatar's gender is listed on every face: the male faces list the 59 male hairstyles, the female faces the 63 female ones, in row order, each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice.
+
+The hooks (`recomp/avatar_hair.py`) are for the 2.0.0 `main` only and exist only in builds lifted with `gen.py --avatar-hair-hook`. Release builds do not pass it.
 
 - `avatar_hair_avt` (entry of the AvtChrID getter `main+0x54674c`): while the creator is up, a row cut for the gender of the face in `UI+0x7c8` answers that face, and the getter returns at once. Every reader then counts the row as the face's own, so the grid's items, the loader's start position, the pick and the stored ResourceID all follow without further hooks. Story rows, the other gender's rows and any call outside the creator are left to the game.
 - `avatar_hair_setcursor` (entry of the set-cursor `main+0x5ac570`): for the Hair grid a scroll flag of 0 becomes 1. The game's own lists fit one page; a worn hairstyle further down the longer list would otherwise start off screen.
 - `runtime/creator_ui.c` keeps the creator's UI object, noted at the entry of its update (`main+0x768d50`) and of the record loader (`main+0x769ee0`, which the constructor runs before the first update). `creator_ui()` returns it only while one of them ran in the last 20 frame ticks; the set-cursor is shared widget code and the object is freed when the creator closes, so the hooks read the UI only then. Later creator pieces read their state from the same file.
 
-## Tests
-
-- `tests/avatar_hair_check.py` builds `tests/avatar_hair_check.c` with `runtime/avatar_hair.c` and `runtime/creator_ui.c` and runs the hooks on a made-up UI object: which rows each face lists, the scroll flag, and that nothing is answered before the creator is seen or after it is gone.
-- `tests/hook_sites_test.py` checks the sites' instruction words and that a patch on a hooked entry is refused.
-- In the game, by a frame-numbered input script (`XCX_INPUT_SCRIPT`) from New Game to the Hair tab: the list on a male and a female face, a pick of another face's hairstyle, and the pick kept after B, after reopening the grid and after a change of tab.
-
-## Open
-
-- Not checked: Windows, a real pad, the field's avatar editing (where the constructor's loader run is the case the loader-entry hook covers), an avatar loaded from the creator's own avatar save menu (`avatarmakedata`).
-- The other gender's hairstyles need a fit of the hair to the other skeleton and come in a later piece.
+`tests/avatar_hair_check.py` runs the hooks on a made-up UI object; `tests/hook_sites_test.py` checks the sites.
