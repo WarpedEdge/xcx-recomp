@@ -212,6 +212,32 @@ int main(void) {
     now_ns += 2000 * MS;
     CHECK(ask(moved) == PLAYER_MODEL_NO, "the old holder cleared: the new one did not answer");
 
+    // A controller not known is not looked for again for 100 ms. Another controller still gets its look, a holder
+    // another look finds within the 100 ms answers at once, and answers from the list are not held back.
+    now_ns += 10000 * MS;
+    uint64_t lone = BASE + 66 * MIB + 0x10, lone2 = BASE + 67 * MIB + 0x10, beside = BASE + 69 * MIB + 0x10;
+    player_model_counts();
+    for (int i = 0; i < 3; i++) CHECK(ask(lone) == PLAYER_MODEL_UNKNOWN, "no holder, question %d: answered", i);
+    c = player_model_counts();
+    CHECK(c.questions == 3 && c.looks == 1 && c.unknowns == 2, "three questions in a row: %u questions, %u looks, %u without a look", c.questions, c.looks, c.unknowns);
+    now_ns += 99 * MS;
+    CHECK(ask(lone) == PLAYER_MODEL_UNKNOWN, "no holder, 99 ms later: answered");
+    CHECK(ask(lone2) == PLAYER_MODEL_UNKNOWN, "another controller with no holder: answered");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.unknowns == 1, "99 ms later and another controller: %u looks, %u without a look", c.looks, c.unknowns);
+    now_ns += 2 * MS;
+    CHECK(ask(lone) == PLAYER_MODEL_UNKNOWN, "no holder, 101 ms later: answered");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.unknowns == 0, "101 ms later: %u looks, %u without a look", c.looks, c.unknowns);
+    holder(BASE + 68 * MIB, lone, request("myAvatar", VTBL));
+    holder(BASE + 69 * MIB + 0x1000, beside, request("presetpc0015", VTBL));
+    CHECK(ask(beside) == PLAYER_MODEL_NO, "a model beside it: answered wrong");
+    CHECK(ask(lone) == PLAYER_MODEL_YES, "its holder found by another look within the 100 ms: still not known");
+    player_model_counts();
+    CHECK(ask(lone) == PLAYER_MODEL_YES && ask(beside) == PLAYER_MODEL_NO, "kept answers: changed");
+    c = player_model_counts();
+    CHECK(c.looks == 0 && c.unknowns == 0, "kept answers: %u looks, %u without a look", c.looks, c.unknowns);
+
     printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;
 }

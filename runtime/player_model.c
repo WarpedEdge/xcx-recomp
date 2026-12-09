@@ -39,12 +39,20 @@
 // the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms, and in the
 // field the questions came 3 to 4 a minute, each from a model being set up (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
+// How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
+// avatar model with no holder near it (a cutscene's copy of the avatar, a holder past NEAR_BYTES) asks again at each of
+// its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms). It holds back no real answer: the
+// list is asked first, so a holder another look found answers at once, and a holder that appears with no other look
+// is found at most 100 ms late. Only not known is kept here; a YES or NO answers from the list as before.
+#define UNKNOWN_KEEP_NS 100000000ull
+#define UNKNOWNS 16                        // controllers kept as not known, the oldest replaced first
 
 typedef struct { uint64_t ctl, holder, req, found; int players; } Holder;   // found: plat_now_ns of its look
 
 static Holder list[HOLDERS_MAX];          // under list_lock, sorted by ctl
 static int list_n;
 static PlatMutex list_lock = PLAT_MUTEX_INIT;
+static struct { uint64_t ctl, at; } unknowns[UNKNOWNS];   // under list_lock; at: plat_now_ns of the look
 static PlayerModelCounts counts;
 
 static void count(uint32_t *c, uint32_t n) { __atomic_fetch_add(c, n, __ATOMIC_RELAXED); }
@@ -185,17 +193,46 @@ static int holder_holds(const Holder *h) {   // the record still holds its contr
     return rec[0] == h->req && rec[HOLDER_REQUEST / 8] == h->ctl && rec[HOLDER_REQUEST / 8 + 1] == HOLDER_TAG;
 }
 
+static int unknown_kept(uint64_t ctl, uint64_t now) {
+    int kept = 0;
+    plat_mutex_lock(&list_lock);
+    for (int i = 0; i < UNKNOWNS; i++) kept |= unknowns[i].ctl == ctl && now - unknowns[i].at < UNKNOWN_KEEP_NS;
+    plat_mutex_unlock(&list_lock);
+    return kept;
+}
+
+static void unknown_keep(uint64_t ctl, uint64_t now) {
+    plat_mutex_lock(&list_lock);
+    int k = 0;
+    for (int i = 0; i < UNKNOWNS; i++) {
+        if (unknowns[i].ctl == ctl) {
+            k = i;
+            break;
+        }
+        if (unknowns[i].at < unknowns[k].at) k = i;
+    }
+    unknowns[k].ctl = ctl;
+    unknowns[k].at = now;
+    plat_mutex_unlock(&list_lock);
+}
+
 int player_model_is_players(uint64_t ctl) {
     count(&counts.questions, 1);
     uint64_t t0 = plat_now_ns(), clash[LOOK_MAX];
     Holder h, close_by[LOOK_MAX];
     if (lookup(ctl, &h) && t0 - h.found < LIST_KEEP_NS && holder_holds(&h)) return h.players;
+    if (unknown_kept(ctl, t0)) {
+        count(&counts.unknowns, 1);
+        return PLAYER_MODEL_UNKNOWN;
+    }
     int nc, n = drop_clashes(close_by, look(ctl, close_by, t0), clash, &nc);
     add(close_by, n, clash, nc);
     count(&counts.clashes, (uint32_t)nc);
     count(&counts.looks, 1);
     count(&counts.look_us, (uint32_t)((plat_now_ns() - t0) / 1000));
-    return lookup(ctl, &h) && holder_holds(&h) ? h.players : PLAYER_MODEL_UNKNOWN;
+    if (lookup(ctl, &h) && holder_holds(&h)) return h.players;
+    unknown_keep(ctl, t0);
+    return PLAYER_MODEL_UNKNOWN;
 }
 
 PlayerModelCounts player_model_counts(void) {
@@ -206,6 +243,7 @@ PlayerModelCounts player_model_counts(void) {
     c.pages = __atomic_exchange_n(&counts.pages, 0, __ATOMIC_RELAXED);
     c.reads = __atomic_exchange_n(&counts.reads, 0, __ATOMIC_RELAXED);
     c.clashes = __atomic_exchange_n(&counts.clashes, 0, __ATOMIC_RELAXED);
+    c.unknowns = __atomic_exchange_n(&counts.unknowns, 0, __ATOMIC_RELAXED);
     c.far_kib = __atomic_load_n(&counts.far_kib, __ATOMIC_RELAXED);
     plat_mutex_lock(&list_lock);
     c.holders = (uint32_t)list_n;
