@@ -90,7 +90,9 @@ void avatar_hair_loaded(void) { worn_known = 0; }
 
 static uint32_t worn(uint64_t ui, uint32_t face) {
     if (worn_known && worn_face == face) return worn_row;
-    uint32_t rows[TABLE_ROWS], n = rows_in_row_order(rows), pos = LD32(ui + CREATOR_UI_POSITION);
+    static uint32_t rows[TABLE_ROWS], n;   // the creator rows in row order, built on the first call (the game's thread)
+    if (!n) n = rows_in_row_order(rows);
+    uint32_t pos = LD32(ui + CREATOR_UI_POSITION);
     return pos < n ? rows[pos] : 0;
 }
 
@@ -309,9 +311,8 @@ typedef struct { int n, head; M4 world[RIG_MAX_BONES]; uint32_t name[RIG_MAX_BON
 // The fit's lock: the kept skeletons and the decisions per bone (the pose feed and the palette builder may run on more
 // than one thread).
 static PlatMutex fit_lock = PLAT_MUTEX_INIT;
-static Rig *kept[2];        // the male and the female wearer's skeleton
+static Rig *kept[2];        // the male and the female wearer's skeleton; replaced under fit_lock, read atomically outside it
 static uint32_t kept_gen;   // bumped with every change of kept
-static Rig scratch;
 #define RIG_SEEN 32
 static struct { uint64_t rig; uint32_t print; } rig_seen[RIG_SEEN];   // skeletons already read, by address and fingerprint
 static unsigned rig_seen_next;
@@ -388,20 +389,34 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
         }
     rig_seen[rig_seen_next % RIG_SEEN].rig = rig, rig_seen[rig_seen_next % RIG_SEEN].print = print;
     rig_seen_next++;
-    if (rig_read(rig, n, &scratch)) {
-        double y = scratch.world[scratch.head].m[1][3];
-        for (int g = 0; g < 2; g++) {
-            if (y <= head_height[g][0] || y >= head_height[g][1] || (kept[g] && rig_same(kept[g], &scratch))) continue;
-            Rig *r = malloc(sizeof *r);
-            if (!r) break;
-            memcpy(r, &scratch, sizeof *r);
-            free(kept[g]);
-            kept[g] = r;
-            kept_gen++;
-            rt_log("avatar hair: %s skeleton kept (%d bones, head joint at %.3f m)", g ? "female" : "male", r->n, y);
-        }
-    }
     plat_mutex_unlock(&fit_lock);
+    // The read, the copy and the log run outside the lock; the lock covers only the swap of kept, which the palette
+    // builder's threads read under it.
+    Rig *r = malloc(sizeof *r);
+    if (!r) return;
+    double y = 0;
+    int g = -1;
+    if (rig_read(rig, n, r)) {
+        y = r->world[r->head].m[1][3];
+        for (int k = 0; k < 2; k++)
+            if (y > head_height[k][0] && y < head_height[k][1]) g = k;   // a NaN height is no gender's
+    }
+    Rig *old = NULL;
+    if (g >= 0) {
+        plat_mutex_lock(&fit_lock);
+        if (kept[g] && rig_same(kept[g], r)) {
+            g = -1;
+        } else {
+            old = kept[g];
+            __atomic_store_n(&kept[g], r, __ATOMIC_RELEASE);
+            kept_gen++;
+            r = NULL;
+        }
+        plat_mutex_unlock(&fit_lock);
+    }
+    free(old);
+    free(r);
+    if (g >= 0) rt_log("avatar hair: %s skeleton kept (%d bones, head joint at %.3f m)", g ? "female" : "male", n, y);
 }
 
 // ---- the hairstyle on show
@@ -450,6 +465,19 @@ static BoneFit bone_fit[BONE_CACHE];
 // other FC_ bones), cut for the other gender (the hairstyle on show is, or its head joint or most of its hair bones sit
 // FAR_MIN to FAR_MAX off the wearer's), and its head joint's element (0 for none).
 typedef struct { int hair, cross; uint64_t head; } SkinFacts;
+
+// A bone table's fingerprint: every bone's name offset and bind translation, to the table's end as skin_facts reads it.
+static uint32_t table_print(uint64_t tbl) {
+    uint32_t h = 2166136261u;
+    for (int k = 0; k < HAIR_MAX_BONES; k++) {
+        uint64_t el = tbl + BONE_BYTES * (uint64_t)k;
+        uint32_t off = LD32(el);
+        if (!off || off > BONE_NAME_MAX) break;
+        h = (h ^ off) * 16777619u;
+        for (int q = 12; q < 15; q++) h = (h ^ LD32(el + BONE_BIND + 4u * (unsigned)q)) * 16777619u;
+    }
+    return h;
+}
 
 static SkinFacts skin_facts(uint64_t tbl, const Rig *wr, int row_cross) {
     SkinFacts f = {0, 0, 0};
@@ -530,10 +558,12 @@ void avatar_hair_ibind(Cpu *c, uint64_t skin, uint64_t elem) {
     if (e->elem != elem || e->skin != skin || e->tbl != tbl || e->word != w || e->rig_gen != kept_gen || memcmp(e->orig, now, sizeof now)) {
         e->elem = elem, e->skin = skin, e->tbl = tbl, e->word = w, e->rig_gen = kept_gen, e->replace = 0;
         memcpy(e->orig, now, sizeof now);
-        // the bones of one skin come one after another: its facts are worked out once
-        static __thread struct { uint64_t skin, tbl, word; uint32_t rig_gen; SkinFacts f; } last;
-        if (last.skin != skin || last.tbl != tbl || last.word != w || last.rig_gen != kept_gen) {
-            last.skin = skin, last.tbl = tbl, last.word = w, last.rig_gen = kept_gen;
+        // the bones of one skin come one after another: its facts are worked out once, and again for another model loaded
+        // at the same addresses (its bone table's print differs)
+        static __thread struct { uint64_t skin, tbl, word; uint32_t rig_gen, print; SkinFacts f; } last;
+        uint32_t print = table_print(tbl);
+        if (last.skin != skin || last.tbl != tbl || last.word != w || last.rig_gen != kept_gen || last.print != print) {
+            last.skin = skin, last.tbl = tbl, last.word = w, last.rig_gen = kept_gen, last.print = print;
             last.f = skin_facts(tbl, wr, row_gender(row) == !female);
         }
         M4 fx;

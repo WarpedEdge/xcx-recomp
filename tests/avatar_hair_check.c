@@ -14,7 +14,8 @@
 
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
-void rt_log(const char *fmt, ...) { (void)fmt; }
+static int kept_logs;   // "skeleton kept" lines: one per skeleton the pose hook keeps
+void rt_log(const char *fmt, ...) { kept_logs += strstr(fmt, "skeleton kept") != NULL; }
 const char *cfg_get(const char *name) { return getenv(name); }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
@@ -201,7 +202,7 @@ static BoneDef bones(int g, int i) {
     default: return (BoneDef){NULL, 0, 0, 0.01 * i, 0};
     }
 }
-static uint8_t *make_rig(int g) {
+static uint8_t *make_rig_head(int g, double head) {
     uint8_t *r = calloc(1, 0x10000);
     uint32_t parents = 0x100, names = 0x400, locals = 0x1000, strings = 0x4000;
     put16(r, 0x4342);
@@ -214,10 +215,12 @@ static uint8_t *make_rig(int g) {
         else snprintf((char *)r + strings, 16, "JU_bone%03d", i);
         strings += 16;
         float l[12] = {(float)(b.x - p.x), (float)(b.y - p.y), (float)(b.z - p.z), 0, 0, 0, 0, 1, 1, 1, 1, 0};
+        if (i == HEAD) l[1] = (float)head;
         memcpy(r + locals + 48 * i, l, sizeof l);
     }
     return r;
 }
+static uint8_t *make_rig(int g) { return make_rig_head(g, head_y[g]); }
 
 // A skin of a model whose bones are the listed bones of gender g's skeleton (plus one bone no skeleton has), each bound
 // with the inverse of its world position there. A head model lists FC_face too.
@@ -295,6 +298,11 @@ static void check_fit(void) {
     uint8_t *fhair = make_skin(1, 0, &ftbl), *mhair = make_skin(0, 0, &mtbl), *head = make_skin(1, 1, &htbl);
     pose(rig[0]);
     pose(rig[1]);
+    CHECK(kept_logs == 2, "%d skeletons kept, not the male and the female one", kept_logs);
+    // a skeleton whose head joint height is NaN is no gender's body
+    uint8_t *nan_rig = make_rig_head(0, NAN);
+    pose(nan_rig);
+    CHECK(kept_logs == 2, "a skeleton with a NaN head height was kept");
 
     // a male face with its own hairstyle on show: nothing to fit, every bone keeps its bind
     show(0, 30);
@@ -319,6 +327,14 @@ static void check_fit(void) {
     show(0, 30);
     CHECK(unchanged(mhair, elem(mtbl, 0)) && unchanged(mhair, elem(mtbl, 2)), "a male hair changed after the female one");
     CHECK(!unchanged(fhair, elem(ftbl, 1)), "the female hair lost its fit when its row left the screen");
+    // another model loaded at the same addresses: a male hair's table in the female hair's place is judged afresh (its cap
+    // keeps its own bind), not by the female hair's facts
+    uint8_t saved[0x2000];
+    memcpy(saved, ftbl, sizeof saved);
+    CHECK(!unchanged(fhair, elem(ftbl, 0)), "the female hair's cap not fitted");
+    memcpy(ftbl, mtbl, sizeof saved);
+    CHECK(unchanged(fhair, elem(ftbl, 0)), "a male hair at the female hair's addresses took its fit");
+    memcpy(ftbl, saved, sizeof saved);
 
     // a male hairstyle with a table entry on a female face: the female binds, then x1.12 about the middle of the skull,
     // 1.2 cm down and 4 mm forward (row 33)
@@ -344,7 +360,8 @@ static void check_fit(void) {
     put32(ui + CREATOR_UI_STATE, 0);
     ticks += 1;
     CHECK(unchanged(fhair, elem(ftbl, 1)), "the creator gone: the female hair is still fitted");
-    void *bufs[] = {rig[0], rig[1], ftbl, mtbl, htbl, fhair, mhair, head};
+
+    void *bufs[] = {rig[0], rig[1], nan_rig, ftbl, mtbl, htbl, fhair, mhair, head};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 
