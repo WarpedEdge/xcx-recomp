@@ -26,5 +26,6 @@ void creator_ui_tick(Cpu *c);
 // Entry of the record loader (main+0x769ee0, the UI object in x0). The creator's constructor runs it before the first update.
 void creator_ui_seen(uint64_t ui);
 // The creator's UI object while the creator is up (its update or its record loader ran in the last few frames, or its
-// "Discard current edits" question is on screen), else 0.
+// "Discard current edits" question is on screen), else 0. The first call that finds the creator gone forgets the object:
+// it stays 0 until creator_ui_seen() notes one again.
 uint64_t creator_ui(void);

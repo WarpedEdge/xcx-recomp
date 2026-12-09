@@ -14,8 +14,8 @@
 
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
-static int kept_logs;   // "skeleton kept" lines: one per skeleton the pose hook keeps
-void rt_log(const char *fmt, ...) { kept_logs += strstr(fmt, "skeleton kept") != NULL; }
+static int logs, kept_logs;   // every line, and the "skeleton kept" ones (one per skeleton the pose hook keeps)
+void rt_log(const char *fmt, ...) { logs++, kept_logs += strstr(fmt, "skeleton kept") != NULL; }
 const char *cfg_get(const char *name) { return getenv(name); }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
@@ -464,20 +464,34 @@ int main(int argc, char **argv) {
     CHECK(creator_ui() == 0, "a full window after the update the creator is still up");
     CHECK(avt(56) == -1, "creator gone: row 56 answered");
     CHECK(setcursor(grid, 0) == 0, "creator gone: the scroll flag changed");
+    creator_ui_seen(0);
+    CHECK(creator_ui() == 0, "a null UI made the creator live");
+
+    // up, then down, then asked again: the object was dropped, so even a clock back inside the window reads nothing,
+    // and a creator opened again at the same address is noted as a new one
+    ticks -= 1;
+    CHECK(creator_ui() == 0, "the closed creator's UI object was kept");
+    CHECK(avt(56) == -1, "closed creator: row 56 answered");
+    CHECK(setcursor(grid, 0) == 0, "closed creator: the scroll flag changed");
+    int logged = logs;
+    creator_ui_seen((uint64_t)(uintptr_t)ui);
+    CHECK(creator_ui() == (uint64_t)(uintptr_t)ui, "the reopened creator is not up");
+    CHECK(logs == logged + 1, "the reopened creator's UI object was not logged as new");
+
     // the update stops while the "Discard current edits" question is on screen: the creator stays up as long as the state
     // word says so, its page is there, and CREATOR_UI_QUESTION_TICKS have not passed
     put32(ui + CREATOR_UI_STATE, CREATOR_UI_QUESTION);
-    ticks += 1;
+    ticks += CREATOR_UI_LIVE_TICKS;
     CHECK(creator_ui() == A(ui) && avt(56) == 2, "question on screen: the creator is not up");
     ui_page_gone = 1;
     ticks += 1;
     CHECK(creator_ui() == 0, "the UI object's page gone: the creator is still up");
     ui_page_gone = 0;
+    CHECK(creator_ui() == 0, "the page came back after the creator was found gone: the creator is up again");
+    creator_ui_seen(A(ui));
     ticks += CREATOR_UI_QUESTION_TICKS;
     CHECK(creator_ui() == 0, "question word left for longer than CREATOR_UI_QUESTION_TICKS: the creator is still up");
     put32(ui + CREATOR_UI_STATE, 0);
-    creator_ui_seen(0);
-    CHECK(creator_ui() == 0, "a null UI made the creator live");
 
     ticks += 100;
     creator_ui_seen(A(ui));
