@@ -167,6 +167,9 @@ void avatar_hair_picked(uint64_t ui, uint32_t row) {
 #define CAT_BYTES 36
 #define CAT_KIND_STYLE 6
 #define CAT_ICON_HAIR 5
+// The hair tab lists at most seven categories (Style, Special, the three colours, Mustache and Beard). The loop reads no
+// further than this many items, so a bad end pointer cannot walk it through memory.
+#define CAT_MAX_ITEMS 16
 
 void avatar_hair_cats(uint64_t ui) {
     uint32_t face = LD32(ui + CREATOR_UI_FACE);
@@ -174,6 +177,7 @@ void avatar_hair_cats(uint64_t ui) {
     if (face >= FACES || !w) return;
     uint64_t b = LD64(w + CAT_ITEMS), e = LD64(w + CAT_ITEMS + 8);
     if (e < b || (e - b) % CAT_BYTES) return;
+    if (e - b > CAT_MAX_ITEMS * CAT_BYTES) e = b + CAT_MAX_ITEMS * CAT_BYTES;
     uint32_t wf = LD32(ui + CREATOR_UI_GENDER) & 0xffu;
     for (uint64_t it = b; it < e; it += CAT_BYTES) {
         int rg = row_gender(LD32(it + 4));
@@ -449,7 +453,7 @@ typedef struct { int hair, cross; uint64_t head; } SkinFacts;
 
 static SkinFacts skin_facts(uint64_t tbl, const Rig *wr, int row_cross) {
     SkinFacts f = {0, 0, 0};
-    int face = 0, matched = 0, far = 0, head_far = 0;
+    int face = 0, matched = 0, far_n = 0, head_far = 0;
     uint32_t head = name_hash(HEAD_JOINT);
     for (int k = 0; k < HAIR_MAX_BONES; k++) {
         uint64_t el = tbl + BONE_BYTES * (uint64_t)k;
@@ -466,13 +470,13 @@ static SkinFacts skin_facts(uint64_t tbl, const Rig *wr, int row_cross) {
             if (wr->name[i] != h) continue;
             double d = fabs(m4_inv(m4_from_mem(el + BONE_BIND)).m[1][3] - wr->world[i].m[1][3]);
             matched++;
-            if (d > FAR_MIN && d < FAR_MAX) far++, head_far |= is_head;
+            if (d > FAR_MIN && d < FAR_MAX) far_n++, head_far |= is_head;
             break;
         }
     }
     f.hair &= !face;
     // One far bone is not enough: a long ponytail's own tail bones can sit further off in a hair made for this head.
-    f.cross = f.hair && (row_cross || head_far || (matched && 2 * far > matched));
+    f.cross = f.hair && (row_cross || head_far || (matched && 2 * far_n > matched));
     return f;
 }
 

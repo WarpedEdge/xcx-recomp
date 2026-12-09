@@ -172,6 +172,11 @@ static void check_cats(uint32_t face) {
     uint8_t want[5] = {(uint8_t)fem, (uint8_t)fem, (uint8_t)fem, (uint8_t)fem, (uint8_t)fem};
     want[fem ? 0 : 3] = (uint8_t)!fem;   // the Style row of the other gender's hairstyle
     for (int i = 0; i < 5; i++) CHECK(it[36 * i + 0xe] == want[i], "face %u: category item %d flags %u", face, i, it[36 * i + 0xe]);
+    // An end pointer far past the list: the hook reads no further than its item cap, which lies inside cats.
+    for (int i = 0; i < 5; i++) it[36 * i + 0xe] = (uint8_t)fem;
+    put64(cats + 0x4a0, A(it) + 36u * 100000u);
+    avatar_hair_cats(A(ui));
+    for (int i = 0; i < 5; i++) CHECK(it[36 * i + 0xe] == want[i], "face %u: long list, category item %d flags %u", face, i, it[36 * i + 0xe]);
 }
 
 // ---- the fit: two skeletons and hair models made of translations only
