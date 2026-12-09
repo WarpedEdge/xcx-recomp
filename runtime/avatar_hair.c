@@ -167,8 +167,8 @@ void avatar_hair_picked(uint64_t ui, uint32_t row) {
 #define CAT_BYTES 36
 #define CAT_KIND_STYLE 6
 #define CAT_ICON_HAIR 5
-// The hair tab lists at most seven categories (Style, Special, the three colours, Mustache and Beard). The loop reads no
-// further than this many items, so a bad end pointer cannot walk it through memory.
+// The hair tab lists at most seven categories (Style, Special, the three colours, Mustache and Beard). A list longer than
+// this is not that list (a bad end pointer) and is left alone, so the hook writes nothing past a real list's end.
 #define CAT_MAX_ITEMS 16
 
 void avatar_hair_cats(uint64_t ui) {
@@ -177,7 +177,7 @@ void avatar_hair_cats(uint64_t ui) {
     if (face >= FACES || !w) return;
     uint64_t b = LD64(w + CAT_ITEMS), e = LD64(w + CAT_ITEMS + 8);
     if (e < b || (e - b) % CAT_BYTES) return;
-    if (e - b > CAT_MAX_ITEMS * CAT_BYTES) e = b + CAT_MAX_ITEMS * CAT_BYTES;
+    if (e - b > CAT_MAX_ITEMS * CAT_BYTES) return;
     uint32_t wf = LD32(ui + CREATOR_UI_GENDER) & 0xffu;
     for (uint64_t it = b; it < e; it += CAT_BYTES) {
         int rg = row_gender(LD32(it + 4));

@@ -173,11 +173,17 @@ static void check_cats(uint32_t face) {
     uint8_t want[5] = {(uint8_t)fem, (uint8_t)fem, (uint8_t)fem, (uint8_t)fem, (uint8_t)fem};
     want[fem ? 0 : 3] = (uint8_t)!fem;   // the Style row of the other gender's hairstyle
     for (int i = 0; i < 5; i++) CHECK(it[36 * i + 0xe] == want[i], "face %u: category item %d flags %u", face, i, it[36 * i + 0xe]);
-    // An end pointer far past the list: the hook reads no further than its item cap, which lies inside cats.
+    // An end pointer far past the list is not a category list: nothing is read or written, so the items keep their flags
+    // and an item-shaped Style row right after the list stays as it is.
     for (int i = 0; i < 5; i++) it[36 * i + 0xe] = (uint8_t)fem;
+    uint8_t *past = it + 36 * 5;
+    memset(past, 0, 36);
+    put32(past + 4, fem ? 30 : 100), put16(past + 0xa, 6), put16(past + 0xc, 5), past[0xe] = 0x5a;
+    uint8_t before[0x498];
+    memcpy(before, cats, sizeof before);
     put64(cats + 0x4a0, A(it) + 36u * 100000u);
     avatar_hair_cats(A(ui));
-    for (int i = 0; i < 5; i++) CHECK(it[36 * i + 0xe] == want[i], "face %u: long list, category item %d flags %u", face, i, it[36 * i + 0xe]);
+    CHECK(!memcmp(before, cats, sizeof before), "face %u: a list past the cap was written to", face);
 }
 
 // ---- the fit: two skeletons and hair models made of translations only
