@@ -30,14 +30,19 @@
 #define REQUEST_NAME 0x20
 #define NAME_BYTES 40
 #define PLAYER_NAME "myAvatar"             // in both of the player's request names
-#define NEAR_BYTES (32ull << 20)           // a look reads this far on either side of the controller
+// A look reads this far on either side of the controller. The farthest holder from its controller in the trace was
+// 19,105 KiB (18.7 MiB); the farthest per run was 13.5 to 18.7 MiB over 12 runs with picks on two machines, so it moved
+// by 5 MiB between runs, and 32 MiB leaves 13 MiB above the farthest seen. A holder past it is not found and its model
+// keeps the game's look; the trace logs the farthest found, so a change shows.
+#define NEAR_BYTES (32ull << 20)
 #define LOOK_MAX 64                        // holder records one look keeps
 #define ASKED_MAX 2                        // of them kept for the controller asked about, whatever comes first
 #define HOLDERS_MAX 256                    // holder records the list keeps
 // How long a kept holder answers before a question about its controller looks again. A model built at a freed model's
 // address and asked about later than this after the old holder was found gets a look, which meets the old holder and
 // the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms, and in the
-// field the questions came 3 to 4 a minute, each from a model being set up (docs/character-creator-beards.md).
+// field the questions came 3 or 4 a run of about a minute, each from a model being set up
+// (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
 // How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
 // avatar model with no holder near it (a cutscene's copy of the avatar, a holder past NEAR_BYTES) asks again at each of
