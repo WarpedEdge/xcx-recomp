@@ -2,7 +2,7 @@
 
 How to find a value the game keeps in its data, such as a list of hairstyles, without the game running. It was worked out while looking at the [character creator](character-creator.md). All offsets are `main` offsets (from `main+0x0`) in the 2.0.0 build.
 
-Status: checked on Linux against the 2.0.0 RomFS. Nothing here was run on Windows. The reader scripts used for this are not in the repository.
+The runtime reads the same archive and tables: `runtime/bdat_merge_serve.c` finds and unpacks a member of `sts.arh` / `sts.ard`, and `runtime/bdat_merge.c` reads and merges BDAT tables ([bdat-merge.md](bdat-merge.md)). `tools/shader_census.py` reads the archive offline.
 
 ## The archive
 
@@ -13,7 +13,7 @@ Almost all game data is in `sts.arh` and `sts.ard`, not in loose RomFS files. Th
 - An unpacked size of 0 means the member is stored as it is. Otherwise it starts with a 0x30 byte `xbc1` header (type 3 is zstd, then unpacked size, packed size, hash, name) and the zstd data follows.
 - Member names are not stored. A name is found by hashing a guess, so a table is found by its content. A member whose content starts with `BDAT` is a data file.
 
-The member with the creator's tables is 9,968,848 bytes and holds 704 tables. The Seamless notes call it `bdat-common.bdat`.
+The member with the creator's tables is 9,968,848 bytes and holds 704 tables. It is the file a game-file mod ships as `bdat/common.bdat` ([bdat-merge.md](bdat-merge.md)).
 
 ## BDAT files and tables
 
