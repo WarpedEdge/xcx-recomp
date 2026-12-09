@@ -13,7 +13,9 @@
 //
 // Every holder found is kept, the player's and the others', sorted by controller, and is read again before it answers
 // (it still holds that controller and the same request: a model built later at the same address has a holder of its
-// own).
+// own). A model the game frees without clearing its holder would leave that holder answering for a model built later
+// at the same address, so a kept holder answers only for LIST_KEEP_NS after the look that found it, and two holders
+// for one controller answer nothing (drop_clashes).
 #include "player_model.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -32,8 +34,13 @@
 #define LOOK_MAX 64                        // holder records one look keeps
 #define ASKED_MAX 2                        // of them kept for the controller asked about, whatever comes first
 #define HOLDERS_MAX 256                    // holder records the list keeps
+// How long a kept holder answers before a question about its controller looks again. A model built at a freed model's
+// address and asked about later than this after the old holder was found gets a look, which meets the old holder and
+// the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms, and in the
+// field the questions came 3 to 4 a minute, each from a model being set up (docs/character-creator-beards.md).
+#define LIST_KEEP_NS 1000000000ull
 
-typedef struct { uint64_t ctl, holder, req; int players; } Holder;
+typedef struct { uint64_t ctl, holder, req, found; int players; } Holder;   // found: plat_now_ns of its look
 
 static Holder list[HOLDERS_MAX];          // under list_lock, sorted by ctl
 static int list_n;
@@ -81,12 +88,12 @@ static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory 
             continue;
         }
         ++*kept;
-        f->out[f->n++] = (Holder){ctl, at, LD64(at - HOLDER_REQUEST), 0};
+        f->out[f->n++] = (Holder){ctl, at, LD64(at - HOLDER_REQUEST), 0, 0};
     }
 }
 
 // The holder records within NEAR_BYTES of ctl whose request is one. Requests are read once the memory lock is let go.
-static int look(uint64_t ctl, Holder *out) {
+static int look(uint64_t ctl, Holder *out, uint64_t now) {
     uint64_t page = ctl & ~0xfffull, lo = page > NEAR_BYTES ? page - NEAR_BYTES : 0;
     Finds f = {out, ctl, 0, 0, 0, 0};
     mem_alias_runs(lo, page + NEAR_BYTES, find_run, &f);
@@ -96,6 +103,7 @@ static int look(uint64_t ctl, Holder *out) {
         int p = request_players(out[i].req);
         if (p < 0) continue;
         out[i].players = p;
+        out[i].found = now;
         out[n++] = out[i];
         if (out[i].ctl == ctl) {
             uint64_t d = out[i].holder > ctl ? out[i].holder - ctl : ctl - out[i].holder;
@@ -106,10 +114,43 @@ static int look(uint64_t ctl, Holder *out) {
     return n;
 }
 
-// Into the list, each replacing its controller's. A list that could fill up with them starts again first, so one look's
-// holders are all kept (n is at most LOOK_MAX, well under HOLDERS_MAX).
-static void add(const Holder *h, int n) {
+static int lookup(uint64_t ctl, Holder *out);
+static int holder_holds(const Holder *h);
+
+// Leaves out of a look's holders every controller that has two: two in the look, or one in the look and another, still
+// holding it, in the list. One of the two is left from a model the game freed without clearing its holder and nothing
+// tells which, so that controller is not known (clash[] gets it, for add to drop from the list). Returns the rest.
+static int drop_clashes(Holder *h, int n, uint64_t *clash, int *nc) {
+    *nc = 0;
+    for (int i = 0; i < n; i++) {
+        Holder old;
+        int two = lookup(h[i].ctl, &old) && old.holder != h[i].holder && holder_holds(&old);
+        for (int j = 0; j < n && !two; j++) two = j != i && h[j].ctl == h[i].ctl;
+        int seen = 0;
+        for (int c = 0; c < *nc; c++) seen |= clash[c] == h[i].ctl;
+        if (two && !seen) clash[(*nc)++] = h[i].ctl;
+    }
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        int out = 0;
+        for (int c = 0; c < *nc; c++) out |= clash[c] == h[i].ctl;
+        if (!out) h[k++] = h[i];
+    }
+    return k;
+}
+
+// Into the list, each replacing its controller's, after the clashing controllers' entries are dropped. A list that could
+// fill up with them starts again first, so one look's holders are all kept (n is at most LOOK_MAX, well under
+// HOLDERS_MAX).
+static void add(const Holder *h, int n, const uint64_t *clash, int nc) {
     plat_mutex_lock(&list_lock);
+    for (int c = 0; c < nc; c++) {
+        Holder key = {clash[c], 0, 0, 0, 0};
+        Holder *at = bsearch(&key, list, (size_t)list_n, sizeof list[0], by_ctl);
+        if (!at) continue;
+        memmove(at, at + 1, sizeof list[0] * (size_t)(list + list_n - at - 1));
+        list_n--;
+    }
     if (list_n + n > HOLDERS_MAX) {
         rt_log("player model: %d holder records kept: the list starts again", list_n);
         list_n = 0;
@@ -130,7 +171,7 @@ static void add(const Holder *h, int n) {
 }
 
 static int lookup(uint64_t ctl, Holder *out) {
-    Holder key = {ctl, 0, 0, 0};
+    Holder key = {ctl, 0, 0, 0, 0};
     plat_mutex_lock(&list_lock);
     const Holder *h = bsearch(&key, list, (size_t)list_n, sizeof list[0], by_ctl);
     if (h) *out = *h;
@@ -146,10 +187,12 @@ static int holder_holds(const Holder *h) {   // the record still holds its contr
 
 int player_model_is_players(uint64_t ctl) {
     count(&counts.questions, 1);
+    uint64_t t0 = plat_now_ns(), clash[LOOK_MAX];
     Holder h, close_by[LOOK_MAX];
-    if (lookup(ctl, &h) && holder_holds(&h)) return h.players;
-    uint64_t t0 = plat_now_ns();
-    add(close_by, look(ctl, close_by));
+    if (lookup(ctl, &h) && t0 - h.found < LIST_KEEP_NS && holder_holds(&h)) return h.players;
+    int nc, n = drop_clashes(close_by, look(ctl, close_by, t0), clash, &nc);
+    add(close_by, n, clash, nc);
+    count(&counts.clashes, (uint32_t)nc);
     count(&counts.looks, 1);
     count(&counts.look_us, (uint32_t)((plat_now_ns() - t0) / 1000));
     return lookup(ctl, &h) && holder_holds(&h) ? h.players : PLAYER_MODEL_UNKNOWN;
@@ -162,6 +205,7 @@ PlayerModelCounts player_model_counts(void) {
     c.look_us = __atomic_exchange_n(&counts.look_us, 0, __ATOMIC_RELAXED);
     c.pages = __atomic_exchange_n(&counts.pages, 0, __ATOMIC_RELAXED);
     c.reads = __atomic_exchange_n(&counts.reads, 0, __ATOMIC_RELAXED);
+    c.clashes = __atomic_exchange_n(&counts.clashes, 0, __ATOMIC_RELAXED);
     c.far_kib = __atomic_load_n(&counts.far_kib, __ATOMIC_RELAXED);
     plat_mutex_lock(&list_lock);
     c.holders = (uint32_t)list_n;

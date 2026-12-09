@@ -35,7 +35,9 @@ void rt_log(const char *fmt, ...) {
     n = strlen(logbuf);
     if (n + 1 < sizeof logbuf) strcpy(logbuf + n, "\n");
 }
-uint64_t plat_now_ns(void) { return 0; }
+static uint64_t now_ns = 1000000000ull;
+uint64_t plat_now_ns(void) { return now_ns; }
+#define MS 1000000ull
 void plat_mutex_lock(PlatMutex *m) { (void)m; }   // one thread
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 
@@ -174,6 +176,41 @@ int main(void) {
     c = player_model_counts();
     CHECK(c.holders > 0 && c.holders < 256, "after the list started again: %u holders", c.holders);
     CHECK(ask(at + 32 * MIB) == PLAYER_MODEL_NO, "group 0 after the list started again: answered wrong");
+
+    // A model freed without clearing its holder, and another model built at its controller's address: the old holder
+    // stays in the list for LIST_KEEP_NS (1 s); a later question looks, finds two holders and answers not known.
+    // The new holder is below the old one, so a look that kept the last holder it read would answer with the old one.
+    now_ns += 10000 * MS;
+    uint64_t freed = BASE + 14 * MIB + 0x10;
+    holder(BASE + 16 * MIB, freed, request("myAvatar", VTBL));
+    CHECK(ask(freed) == PLAYER_MODEL_YES, "the player's model before it is freed: not the player's");
+    holder(BASE + 15 * MIB, freed, request("presetpc0012", VTBL));   // the old holder at 16 MiB is left as it was
+    now_ns += 999 * MS;
+    CHECK(ask(freed) == PLAYER_MODEL_YES, "within 1 s of its look: the kept holder did not answer");
+    now_ns += 2 * MS;
+    player_model_counts();
+    CHECK(ask(freed) == PLAYER_MODEL_UNKNOWN, "two holders for one controller: answered");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.clashes == 1, "two holders: %u looks, %u controllers with two holders", c.looks, c.clashes);
+    now_ns += 2000 * MS;
+    CHECK(ask(freed) == PLAYER_MODEL_UNKNOWN, "two holders for one controller, asked again: answered");
+
+    // The same, met by a look for another controller that finds the new holder and not the old one: the list's entry
+    // for the old one goes at once, before its second is up.
+    now_ns += 10000 * MS;
+    uint64_t moved = BASE + 22 * MIB + 0x10, other = BASE + 62 * MIB + 0x10;
+    holder(BASE + 20 * MIB, moved, request("myAvatar", VTBL));
+    CHECK(ask(moved) == PLAYER_MODEL_YES, "the player's model before it is freed: not the player's");
+    holder(BASE + 52 * MIB, moved, request("presetpc0013", VTBL));   // 30 MiB from moved; 32 MiB above the old holder
+    holder(BASE + 63 * MIB, other, request("presetpc0014", VTBL));   // a look from other reaches down to 30 MiB
+    player_model_counts();
+    CHECK(ask(other) == PLAYER_MODEL_NO, "another model near the new holder: answered wrong");
+    c = player_model_counts();
+    CHECK(c.clashes == 1, "the look near the new holder: %u controllers with two holders", c.clashes);
+    CHECK(ask(moved) == PLAYER_MODEL_UNKNOWN, "a kept holder with a second holder found elsewhere: answered");
+    unhold(BASE + 20 * MIB);   // the game clears the old holder after all: the new one answers
+    now_ns += 2000 * MS;
+    CHECK(ask(moved) == PLAYER_MODEL_NO, "the old holder cleared: the new one did not answer");
 
     printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;
