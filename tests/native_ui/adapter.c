@@ -64,6 +64,7 @@ static int fake_join(const char *code){fake_calls[3]++;fake_wait=online_addon_wa
 static void fake_leave(void){fake_leaves++;mod_native_ui_confirm(MOD_NATIVE_LEAVE);}
 static const OnlineAddon fake_addon={.size=sizeof(OnlineAddon),.name="fake",.options=(1u<<OPT_FRIENDS)|(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE),.create=fake_create,.join=fake_join,.friends=fake_friends,.leave=fake_leave};
 static unsigned toast_posts;static uint64_t toast_manager,toast_id;
+static unsigned busy_ons,busy_offs;static uint64_t busy_holder; // the game's busy window: each open and close, and what it was handed
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  (void)c;(void)n;
@@ -74,6 +75,9 @@ uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  if(fn==0x7000000000ull+0x928f20){va_list ap;va_start(ap,n);toast_manager=va_arg(ap,uint64_t);toast_id=va_arg(ap,uint64_t);va_end(ap);toast_posts++;return 0;}
  if(fn==0x7000000000ull+0x92a0d4){answer_polls++;return (uint32_t)dialog_answer;}
  if(fn==0x7000000000ull+0x92a0a4){answer_consumed++;return 0;}
+ if(fn==0x7000000000ull+0x40f1dc||fn==0x7000000000ull+0x40f1ec){va_list ap;va_start(ap,n);busy_holder=va_arg(ap,uint64_t);va_end(ap);
+  if(fn==0x7000000000ull+0x40f1dc){assert(busy_ons==busy_offs);busy_ons++;}else{assert(busy_ons==busy_offs+1);busy_offs++;} // on only when off, off only when on
+  return 0;}
   abort();
 }
 static _Alignas(4096) uint8_t view_page[4096];
