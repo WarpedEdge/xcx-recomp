@@ -153,7 +153,7 @@ static int feature_on(void) {
 //
 // The first line is SIDE_HEAD, then one line "<record key, 16 hex digits> <Mustache style> <Beard style>" per avatar,
 // the line used the longest time ago first. A file this build can't read whole (another first line, more lines than
-// SIDE_MAX) is left as it is: nothing is written to it for the rest of the run.
+// SIDE_MAX, a read error) is left as it is: nothing is written to it for the rest of the run.
 #define SIDE_NAME "facial-hair.txt"
 #define SIDE_HEAD "xcx-facial-hair-sidecar 1"
 #define SIDE_MAX 512
@@ -212,6 +212,11 @@ static void side_load(void) {
             return;
         }
         side[side_n++] = (SideLine){k, {(uint8_t)a, (uint8_t)b}};
+    }
+    if (ferror(f)) {   // a read error partway: the lines after it are not known, so the file is not ours to rewrite
+        fclose(f);
+        side_refuse(path, "cannot be read");
+        return;
     }
     fclose(f);
     rt_log("avatar beard: %d lines read from %s%s", side_n, path, skipped ? " (some lines were not ours and are dropped at the next write)" : "");

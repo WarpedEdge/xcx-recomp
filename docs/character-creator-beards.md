@@ -40,7 +40,7 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 
 - It is written when a pick changes, when an edit renames the line this visit added, and when loading a saved avatar moves its line last. An edit renames only a line this visit added; a line the file had before (a saved avatar's) is never renamed.
 - It holds at most 512 lines. A new line beyond that drops the one used the longest time ago, with a log line.
-- A file this build cannot read whole is left as it is, and the picks of that run are not kept (one log line): another first line, more than 512 lines, or a file that exists but cannot be read. Lines that are not ours (another shape, a style above the limits) are skipped and dropped at the next write.
+- A file this build cannot read whole is left as it is, and the picks of that run are not kept (one log line): another first line, more than 512 lines, a file that exists but cannot be opened, or a read that fails partway. Lines that are not ours (another shape, a style above the limits) are skipped and dropped at the next write.
 - Limits: two avatars whose records differ only in the two bits share a line. An avatar saved from the creator's save list and then edited in the same visit keeps its old line and gets a new one when a style is picked again.
 
 ## What the hooks cost

@@ -9,6 +9,8 @@
 //     skip     lines that are not ours are dropped at the next write
 //     header   a picks file with another first line is left as it is
 //     toolong  a picks file with more lines than this build keeps is left as it is
+//     ioerr    a picks file with a read error partway is left as it is (only with tests/avatar_beard_ioerr.h, which
+//              avatar_beard_check.py builds runtime/avatar_beard.c with for this mode)
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -510,7 +512,7 @@ static void check_left_alone(const char *first, int lines, const char *why) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -525,6 +527,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "skip")) check_skip();
     else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 2", 3, "another first line");
     else if (!strcmp(mode, "toolong")) check_left_alone("xcx-facial-hair-sidecar 1", 513, "513 lines");
+    else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");
     else {
         printf("unknown mode %s\n", mode);
         return 2;
