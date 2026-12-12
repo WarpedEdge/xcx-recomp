@@ -6,7 +6,7 @@ ADDON = 'host.online.register_addon{version=1,create="host",join="join"}'
 REGISTER = ADDON
 
 class Registration(unittest.TestCase):
-    def run_mod(self, code, steps=(), unsupported=False, event='', second='', taken=False):
+    def run_mod(self, code, steps=(), unsupported=False, event='', second='', taken=False, actions="{id='host',label='Host'},{id='join',label='Join'}"):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); mods = root / 'mods'; settings = root / 'settings'; mods.mkdir(); settings.mkdir()
             (mods / 'enabled.txt').write_text('alpha\n' + ('beta\n' if second else ''))
@@ -16,7 +16,7 @@ class Registration(unittest.TestCase):
                 (p / 'mod.ini').write_text(f'id={owner}\nname={owner}\nversion=0.1.0\napi=1\nlanguage=lua55-basic-v1\nrequires=\n')
                 (p / 'main.lua').write_text(
                     "return {init=function() host.settings.register{version=1,id='page',title='Page',fields={{id='flag',label='Flag',type='bool',default=false}},"
-                    "actions={{id='host',label='Host'},{id='join',label='Join'}}};" + extra + " end,"
+                    "actions={" + actions + "}};" + extra + " end,"
                     "events={['host.started']=function() " + event + " end,['ui.action']=function(e) local ok;local bare=host.native_ui.report('ok');if e.wait then ok=host.native_ui.report('ok',nil,e.wait) end;host.ui.status('ran '..e.action..(e.text and (' with '..e.text) or '')..(e.wait and (' wait='..e.wait..' accepted='..tostring(ok)..' bare='..tostring(bare)) or '')) end},shutdown=function() end}")
             env = os.environ.copy()
             if unsupported: env['NATIVE_TEST_UNSUPPORTED'] = '1'
@@ -29,6 +29,14 @@ class Registration(unittest.TestCase):
         out = self.run_mod('assert(' + REGISTER + ')', steps=('close', 'native=2', 'pump=60', 'native=3', 'pump=60'))
         self.assertIn('native 2 1', out); self.assertIn('native 3 1', out)
         self.assertIn('text=ran join', out); self.assertNotIn(' error ', out)
+    def test_a_page_may_have_eight_actions(self):
+        # create, join, friends, leave and start need five buttons: a page takes up to MOD_BUTTON_MAX (eight), no more.
+        names = ['host', 'join', 'friends', 'leave', 'start', 'six', 'seven', 'eight', 'nine']
+        def page(n): return ','.join("{id='%s',label='%s'}" % (x, x.title()) for x in names[:n])
+        out = self.run_mod('assert(host.online.register_addon{version=1,create="host",join="join",friends="friends",leave="leave"})', actions=page(5))
+        self.assertNotIn(' error ', out)
+        out = self.run_mod('', actions=page(8)); self.assertNotIn(' error ', out)
+        out = self.run_mod('', actions=page(9)); self.assertIn('alpha error init', out)
     def test_unbound_options_are_refused(self):
         out = self.run_mod('assert(' + REGISTER + ')', steps=('close', 'native=0', 'native=1', 'native=4', 'pump=40'))
         self.assertIn('native 0 0', out); self.assertIn('native 1 0', out); self.assertIn('native 4 0', out); self.assertNotIn('ran ', out)

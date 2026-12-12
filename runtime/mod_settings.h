@@ -5,7 +5,7 @@
 #define MOD_FIELD_MAX 8
 #define MOD_ENUM_MAX 8
 #define MOD_ACTION_MAX 32
-#define MOD_BUTTON_MAX 4
+#define MOD_BUTTON_MAX 8
 typedef struct {char id[65],label[97];int enabled,provider;} ModButton;
 enum { MOD_LOADED=1, MOD_DISABLED, MOD_INCOMPATIBLE, MOD_FAULTED, MOD_STARTING };
 enum { MOD_BOOL=1, MOD_INTEGER, MOD_ENUM };
