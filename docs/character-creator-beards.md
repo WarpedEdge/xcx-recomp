@@ -36,7 +36,11 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 
 ## The picks file
 
-`<profile>/facial-hair.txt`. The first line is `xcx-facial-hair-sidecar 1`, then one line `<key> <Mustache style> <Beard style>` per avatar, the line used the longest time ago first. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits.
+`<profile>/facial-hair.txt`. The first line is `xcx-facial-hair-sidecar 2`, then one line `<key> <Mustache style> <Beard style> <styles>` per avatar, the line used the longest time ago first. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits. The styles are the `styles` line of the mod's manifest when the picks were made ([facial-hair-mod.md](facial-hair-mod.md), "The manifest"); both are 16 hex digits, and styles of `0000000000000000` are not known.
+
+- A file that starts with `xcx-facial-hair-sidecar 1` (from earlier builds: lines without the styles) is read as lines of unknown styles and written as version 2.
+- A saved avatar whose line has other styles than the installed mod's keeps its line as it is and wears no style until the player picks one, which replaces the line. One log line says so. A line of unknown styles is worn, and takes the installed mod's styles.
+- A manifest without the `styles` line (a mod built before it) makes every line count as the mod's, with one log line a run.
 
 - A change (a pick, an edit of an avatar that wears a style, a saved avatar's line moved last) is written once a second passed without another (60 ticks, checked by the creator's update), when the creator closes (the first present after it is gone) and when the game exits (the window closed, the game's own exit, the end of a `--seconds` run).
 - A line the file has is never renamed, since a saved game can hold the record it is for: an edit of that avatar adds a line, and the 512-line limit bounds the file. Only a line this visit added and that is not written yet takes the edit's key, so a slider dragged in one go leaves one line.

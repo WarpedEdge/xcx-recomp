@@ -9,6 +9,8 @@
 //     skip     lines that are not ours are dropped at the next write
 //     header   a picks file with another first line is left as it is
 //     toolong  a picks file with more lines than this build keeps is left as it is
+//     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
+//              version 1 file
 //     write    the picks file is written a second after the last change, when the creator closes, and at the exit
 //     ioerr    a picks file with a read error partway is left as it is (only with tests/avatar_beard_ioerr.h, which
 //              avatar_beard_check.py builds runtime/avatar_beard.c with for this mode)
@@ -471,9 +473,9 @@ static void side_preset(const char *first, int lines, uint64_t first_key) {
     write_text(side_file, head_text);
 }
 
-static void avatar_up(void) {
+static void avatar_up_with(const char *manifest_text) {
     creator_up();
-    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    manifest(manifest_text);
     set_tab(0);
     tick();
     set_tab(5);
@@ -481,6 +483,68 @@ static void avatar_up(void) {
     loaded();
     rec_fill(220);
     loaded();
+}
+static void avatar_up(void) { avatar_up_with("xcx-facial-hair-styles 1\nupper 4\nlower 8\n"); }
+
+static int occurrences(const char *hay, const char *needle) {
+    int n = 0;
+    for (const char *p = hay; (p = strstr(p, needle)); p++) n++;
+    return n;
+}
+
+// A saved avatar is worn when its line's styles are the mod's or not known, and keeps its line but wears nothing when
+// they are another list's, with one log line. A version 1 file is read, and written as version 2.
+static void check_styles(void) {
+    rec_fill(7);
+    unsigned long long ka = rec_key();
+    rec_fill(8);
+    unsigned long long kb = rec_key();
+    rec_fill(9);
+    unsigned long long kc = rec_key();
+    char text[600], want[100];
+    snprintf(text, sizeof text, "xcx-facial-hair-sidecar 1\n%016llx 2 3\n%016llx 4 5 1111111111111111\n%016llx 1 6 cdf26da00f3223d9\n",
+             ka, kb, kc);
+    write_text(side_file, text);
+    avatar_up_with("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+
+    rec_fill(7);   // a line of unknown styles: worn
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 2 && beard_word() == 3, "unknown styles: words %u, %u", mustache_word(), beard_word());
+    rec_fill(9);   // the mod's styles: worn
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 1 && beard_word() == 6, "the same styles: words %u, %u", mustache_word(), beard_word());
+    rec_fill(8);   // another list's: nothing worn, though the record's bits are on, and one line says why
+    rec_flags(1, 1);
+    size_t before = strlen(logbuf);
+    loaded();
+    CHECK(mustache_word() == 0 && beard_word() == 0, "other styles: words %u, %u", mustache_word(), beard_word());
+    CHECK(occurrences(logbuf + before, "\n") == 1 && strstr(logbuf + before, "styles 1111111111111111"),
+          "other styles: the log is not one line: %s", logbuf + before);
+    loaded();   // the same record applied again changes nothing
+    settle();
+    const char *now = read_text(side_file);
+    CHECK(now && !strncmp(now, "xcx-facial-hair-sidecar 2\n", 26), "not written as version 2");
+    snprintf(want, sizeof want, "%016llx 2 3 cdf26da00f3223d9\n", ka);
+    CHECK(now && strstr(now, want), "the line of unknown styles did not take the mod's");
+    snprintf(want, sizeof want, "%016llx 4 5 1111111111111111\n", kb);
+    CHECK(now && strstr(now, want), "the line of other styles changed");
+    pick(1, 3);   // a pick replaces it
+    settle();
+    snprintf(want, sizeof want, "%016llx 3 0 cdf26da00f3223d9\n", kb);
+    now = read_text(side_file);
+    CHECK(now && strstr(now, want), "a pick did not replace the line of other styles");
+
+    // a manifest without the styles line: every line is worn, and one line a run says so
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    rec_fill(9);
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 1 && beard_word() == 6, "no styles line: words %u, %u", mustache_word(), beard_word());
+    manifest("xcx-facial-hair-styles 1\nupper 3\nlower 8\n");
+    CHECK(count(7, 2) == 4, "the manifest was not read again");
+    CHECK(occurrences(logbuf, "has no styles line") == 1, "no styles line: logged %d times", occurrences(logbuf, "has no styles line"));
 }
 
 static void check_full(void) {
@@ -582,7 +646,7 @@ static void check_write(void) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|write|ioerr <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|write|styles|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -595,9 +659,10 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "main")) check_main();
     else if (!strcmp(mode, "full")) check_full();
     else if (!strcmp(mode, "skip")) check_skip();
-    else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 2", 3, "another first line");
+    else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 3", 3, "another first line");
     else if (!strcmp(mode, "toolong")) check_left_alone("xcx-facial-hair-sidecar 1", 513, "513 lines");
     else if (!strcmp(mode, "write")) check_write();
+    else if (!strcmp(mode, "styles")) check_styles();
     else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");
     else {
         printf("unknown mode %s\n", mode);
