@@ -6,7 +6,7 @@ ADDON = 'host.online.register_addon{version=1,create="host",join="join"}'
 REGISTER = ADDON
 
 class Registration(unittest.TestCase):
-    def run_mod(self, code, steps=(), unsupported=False, event='', second='', taken=False, actions="{id='host',label='Host'},{id='join',label='Join'}"):
+    def run_mod(self, code, steps=(), unsupported=False, event='', second='', taken=False, metatable=False, actions="{id='host',label='Host'},{id='join',label='Join'}"):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); mods = root / 'mods'; settings = root / 'settings'; mods.mkdir(); settings.mkdir()
             (mods / 'enabled.txt').write_text('alpha\n' + ('beta\n' if second else ''))
@@ -21,6 +21,7 @@ class Registration(unittest.TestCase):
             env = os.environ.copy()
             if unsupported: env['NATIVE_TEST_UNSUPPORTED'] = '1'
             if taken: env['ADDON_TEST_TAKEN'] = '1'
+            if metatable: env['MOD_TEST_METATABLE'] = '1'  # a test build only: the mod gets setmetatable
             r = subprocess.run([os.environ['NATIVE_TEST_EXE'], str(mods), str(settings), *steps], env=env, capture_output=True, text=True, timeout=6)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(r.stderr, '')
             self.assertIn('alpha closed bytes=0 callbacks=0', r.stdout)
@@ -125,6 +126,11 @@ class Registration(unittest.TestCase):
         for call in ('report("ok",{passcode="ABC-123",mode="created",field="ABC",label="Players:",status="1 / 4"},1)', 'report("ok",{mode="in_squad"},1)', 'report("ok",{},1)'):
             out = self.run_mod(det, event='assert(host.native_ui.' + call + '==false)'); self.assertNotIn(' error ', out, call)
         out = self.run_mod(det, event='host.native_ui.report("failed",{},1)'); self.assertIn('alpha error event', out)
+        # The table is read raw: an __index (a function that raises, or a table that holds a value) is never run or read.
+        for table in ('setmetatable({},{__index=function() error("index ran") end})', 'setmetatable({},{__index={passcode="ABC",label="Players:",status="1 / 4"}})'):
+            out = self.run_mod(det, metatable=True, event='assert(host.native_ui.report("ok",' + table + ',1)==false)'); self.assertNotIn(' error ', out, table)
+        # A valid table still reaches the report (false only because no wait is open).
+        out = self.run_mod(det, event='assert(host.native_ui.report("ok",{passcode="ABC-123",mode="created",field="ABC",label="Players:",status="1 / 4"},1)==false)'); self.assertNotIn(' error ', out)
         # details_status is the owner's, and only for an add-on registered with details.
         # With no screen open it is refused (false, not an error); with the adapter's screen open it is accepted, and refused again after the close.
         out = self.run_mod(det, event='assert(host.native_ui.details_status("2 / 4")==false)'); self.assertNotIn(' error ', out)

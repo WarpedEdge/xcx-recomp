@@ -98,7 +98,12 @@ static int setup(lua_State *L) {
     static const char *const strings[]={"byte","char","len","lower","reverse","sub","upper",NULL};
     static const char *const tables[]={"concat","insert","pack","remove","unpack",NULL};
     static const char *const maths[]={"abs","ceil","floor","max","min","sqrt","huge","maxinteger","mininteger","pi","tointeger","type",NULL};
+#ifdef XCX_MOD_TESTING
+    static const char *const base_meta[]={"assert","error","ipairs","next","pairs","select","tonumber","tostring","type","_VERSION","setmetatable",NULL};
+    luaopen_base(L); select_fields(L,-1,getenv("MOD_TEST_METATABLE")?base_meta:base); lua_remove(L,-2); // a test build may give a mod setmetatable, to hand the host a table with an __index
+#else
     luaopen_base(L); select_fields(L,-1,base); lua_remove(L,-2);
+#endif
     lua_pushvalue(L,-1); lua_setfield(L,-2,"_G"); lua_rawseti(L,LUA_REGISTRYINDEX,LUA_RIDX_GLOBALS);
     luaopen_string(L); select_fields(L,-1,strings); lua_remove(L,-2);
     // String method lookup must use the restricted table too.
@@ -409,21 +414,28 @@ static int menu_register(lua_State *L){
  const char *error=mod_menu_register(&e);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}lua_pushboolean(L,1);return 1;
 }
 
+// A field of the report's table: read raw (no __index runs, whatever the table is) and copied, since a pointer from lua_tostring is not
+// valid once the value is off the stack. The table is on top of the stack. absent: 0; present: 1 with out holding the string; any other
+// type, or more than max bytes, is a Lua error (the caller then checks the content).
+static int details_text(lua_State *L,const char *key,size_t max,char *out){
+ lua_pushstring(L,key);lua_rawget(L,-2);
+ if(lua_isnil(L,-1)){lua_pop(L,1);return 0;}
+ if(lua_type(L,-1)!=LUA_TSTRING)return luaL_error(L,"native_ui %s must be a string",key);
+ size_t n;const char *v=lua_tolstring(L,-1,&n);
+ if(n>max)return luaL_error(L,"native_ui %s is longer than %d characters",key,(int)max);
+ memcpy(out,v,n);out[n]=0;lua_pop(L,1);return 1;
+}
+static void details_short_text(lua_State *L,const char *key,size_t max,char *out,const char **field){
+ if(!details_text(L,key,max,out))return;
+ if(!message_text_short_valid(out,max))luaL_error(L,"native_ui %s must be 1 to %d printable ASCII characters",key,(int)max);
+ *field=out;
+}
 // host.native_ui.report("ok" | "failed" [, text-or-details [, wait]]): the registered owner's answer to the native option it was asked to run (host
 // or join), shown by the game's own windows. The action's event carries `wait`, the number of the wait it answers; pass it back so a
 // late answer of an earlier attempt cannot settle a later one. Without it the report returns false. Only a wait that is open takes an answer, and takes one.
 // A failure may carry the text of the message window (1 to 75 printable ASCII characters, a newline is allowed); without one the game's own
 // failure text is shown. An "ok" may carry a table, for an add-on registered with details: {passcode=?, mode="created"|"joined"|"in_squad", field=?,
 // label=?, status=?} (online_addon_report_details in runtime/host.h has the limits). Returns true when accepted. Another mod, or no registration, gets false.
-static int details_text(lua_State *L,const char *key,size_t max,const char **out){
- lua_getfield(L,-1,key);
- if(!lua_isnil(L,-1)){
-  if(lua_type(L,-1)!=LUA_TSTRING)return luaL_error(L,"native_ui %s must be a string",key);
-  *out=lua_tostring(L,-1);
-  if(!message_text_short_valid(*out,max))return luaL_error(L,"native_ui %s must be 1 to %d printable ASCII characters",key,(int)max);
- }
- lua_pop(L,1);return 0;
-}
 static int native_ui_report(lua_State *L){
  ModState *m=owner(L);const char *v=luaL_checkstring(L,1);
  unsigned status=!strcmp(v,"ok")?MOD_NATIVE_OK:!strcmp(v,"failed")?MOD_NATIVE_FAILED:0;
@@ -434,21 +446,21 @@ static int native_ui_report(lua_State *L){
   wait=(unsigned)lua_tointeger(L,3);
  }
  if(status==MOD_NATIVE_OK&&lua_type(L,2)==LUA_TTABLE){
-  OnlineAddonDetails d={.mode=ONLINE_ADDON_MODE_DEFAULT};lua_pushvalue(L,2);
-  lua_getfield(L,-1,"passcode");
-  if(!lua_isnil(L,-1)){
-   if(lua_type(L,-1)!=LUA_TSTRING)return luaL_error(L,"native_ui passcode must be a string");
-   d.passcode=lua_tostring(L,-1);
-   if(!mod_native_ui_passcode_valid(d.passcode))return luaL_error(L,"native_ui passcode must be 1 to %d letters, digits or hyphens",ONLINE_ADDON_PASSCODE_MAX);
+  OnlineAddonDetails d={.mode=ONLINE_ADDON_MODE_DEFAULT};
+  char passcode[ONLINE_ADDON_PASSCODE_MAX+1],field[ONLINE_ADDON_FIELD_MAX+1],label[ONLINE_ADDON_LABEL_MAX+1],status[ONLINE_ADDON_STATUS_MAX+1];
+  lua_pushvalue(L,2);
+  if(details_text(L,"passcode",ONLINE_ADDON_PASSCODE_MAX,passcode)){
+   if(!mod_native_ui_passcode_valid(passcode))return luaL_error(L,"native_ui passcode must be 1 to %d letters, digits or hyphens",ONLINE_ADDON_PASSCODE_MAX);
+   d.passcode=passcode;
   }
-  lua_pop(L,1);lua_getfield(L,-1,"mode");
+  lua_pushliteral(L,"mode");lua_rawget(L,-2);
   if(!lua_isnil(L,-1)){
    const char *mode=lua_type(L,-1)==LUA_TSTRING?lua_tostring(L,-1):NULL;
    if(mode&&!strcmp(mode,"created"))d.mode=ONLINE_ADDON_MODE_CREATED;else if(mode&&!strcmp(mode,"joined"))d.mode=ONLINE_ADDON_MODE_JOINED;
    else if(mode&&!strcmp(mode,"in_squad"))d.mode=ONLINE_ADDON_MODE_IN_SQUAD;else return luaL_error(L,"native_ui mode must be \"created\", \"joined\" or \"in_squad\"");
   }
   lua_pop(L,1);
-  details_text(L,"field",ONLINE_ADDON_FIELD_MAX,&d.field);details_text(L,"label",ONLINE_ADDON_LABEL_MAX,&d.label);details_text(L,"status",ONLINE_ADDON_STATUS_MAX,&d.status);
+  details_short_text(L,"field",ONLINE_ADDON_FIELD_MAX,field,&d.field);details_short_text(L,"label",ONLINE_ADDON_LABEL_MAX,label,&d.label);details_short_text(L,"status",ONLINE_ADDON_STATUS_MAX,status,&d.status);
   lua_pushboolean(L,mod_native_ui_report_details(m->package->id,wait,&d));return 1;
  }
  const char *text=NULL;
