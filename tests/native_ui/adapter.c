@@ -161,6 +161,12 @@ static void entry_cases(void){
  // A character a passcode cannot have (a space, an underscore, a byte over 0x7f): the same road.
  const char *bad[]={"ab c","a_b","a\xc3\xa9"};
  for(unsigned i=0;i<3;++i){assert(open_entry()&&player_answers(1,bad[i])&&poll_state()&&view_state()==0xf&&ends_in_failure(calls));}
+ // A pasted code with a trailing newline or spaces (or leading ones) joins as the code itself; only white space is nothing.
+ assert(open_entry()&&player_answers(1,"ab-12\r\n  ")&&poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1&&!strcmp(fake_text,"ab-12")&&finish_join());
+ assert(open_entry()&&player_answers(1," \t4242\n")&&poll_state()&&view_state()==0xf&&!strcmp(fake_text,"4242")&&finish_join());
+ assert(open_entry()&&player_answers(1,"ab 12\n")&&poll_state()&&view_state()==0xf&&ends_in_failure(calls+2)); // a space inside is still not a code
+ assert(open_entry()&&player_answers(1," \n ")&&poll_state()&&view_state()==0&&fake_calls[3]==calls+2);
+ calls=fake_calls[3];
  // Cancelled, and confirmed with nothing typed: the squad screen is as it was and the add-on is not asked.
  assert(open_entry()&&player_answers(0,"")&&poll_state()&&view_state()==0&&fake_calls[3]==calls);
  assert(open_entry()&&player_answers(1,"")&&poll_state()&&view_state()==0&&fake_calls[3]==calls);

@@ -547,22 +547,26 @@ static int entry_poll(Cpu *c, uint64_t view) {
     if (atomic_load_explicit(&entry.phase, memory_order_acquire) != ENTRY_DONE) return 1; // still open
     atomic_store_explicit(&entry.phase, ENTRY_IDLE, memory_order_relaxed);
     entry_view = 0;
-    if (!entry.confirmed || !entry.units) { // cancelled or nothing typed: the squad screen is as it was, the add-on is not asked
+    // A pasted code often carries a space or a line break at either end: those are not part of it.
+    size_t first = 0, last = entry.confirmed ? entry.units : 0;
+    while (first < last && (entry.text[first] == ' ' || entry.text[first] == '\t' || entry.text[first] == '\r' || entry.text[first] == '\n')) first++;
+    while (last > first && (entry.text[last - 1] == ' ' || entry.text[last - 1] == '\t' || entry.text[last - 1] == '\r' || entry.text[last - 1] == '\n')) last--;
+    if (first == last) { // cancelled or nothing typed: the squad screen is as it was, the add-on is not asked
         ST8(view + 0x94, STATE_IDLE);
         rt_log("native ui: passcode entry %s", entry.confirmed ? "gave nothing" : "cancelled");
         return 1;
     }
     char text[ONLINE_ADDON_PASSCODE_MAX + 2];
-    int valid = entry.units <= ONLINE_ADDON_PASSCODE_MAX;
-    size_t n = valid ? entry.units : 0;
+    int valid = last - first <= ONLINE_ADDON_PASSCODE_MAX;
+    size_t n = valid ? last - first : 0;
     for (size_t i = 0; i < n; i++) {
-        valid = valid && entry.text[i] < 0x80;
-        text[i] = (char)entry.text[i];
+        valid = valid && entry.text[first + i] < 0x80;
+        text[i] = (char)entry.text[first + i];
     }
     text[n] = 0;
     if (!valid || !mod_native_ui_passcode_valid(text)) {
         join_fails_locally(view);
-        rt_log("native ui: passcode entry gave %zu characters that cannot be a passcode; the join ends as not found", entry.units);
+        rt_log("native ui: passcode entry gave %zu characters that cannot be a passcode; the join ends as not found", last - first);
         return 1;
     }
     ensure_rows();
