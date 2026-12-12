@@ -284,8 +284,10 @@ static void toast_tick(Cpu *c) {
 // The game's own busy window, the one it shows while it waits for the network's answer to its online request (f_700040f1dc on,
 // f_700040f1ec off). Both are thin accessors: each loads the dialog holder (the guest word at 0x7001dc1410, the one the confirmation
 // window's answer is read from) and tail-calls one of its methods, so the argument is not used; the holder is passed anyway. It is on
-// while a Create or Join waits for the add-on's answer and off when the wait ends (the answer, the timeout, or the screen being left). An answer that is known at once (the
-// handler refused, or finished) opens nothing: the wait lasts one frame, so the window would only flash.
+// while a Create or Join waits for the add-on's answer and off when the wait ends (the answer, the timeout, or the screen being left). An
+// answer that is known at once (the handler refused, or finished) opens nothing: the wait lasts one frame, so the window would only flash.
+// The slot behind the holder (+0x94b68) is one for the whole game: on does nothing when it is set, and off clears whatever is there, so a
+// window the game opened would be closed by ours. On this screen it opens its own only in its own online states, which a card this route owns does not enter.
 enum { BUSY_ON = 0x40f1dc, BUSY_OFF = 0x40f1ec };
 static int busy_shown;
 static void busy_set(Cpu *c, int on) {
