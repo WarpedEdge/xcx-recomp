@@ -58,9 +58,7 @@ static char folder[600], profile[700], moddir[700], side_file[800], manifest_fil
 static RtConfig config;
 const RtConfig *rt_config(void) { return &config; }
 
-// One thread here: the locks have nothing to keep apart.
-void plat_mutex_lock(PlatMutex *m) { (void)m; }
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+#include "plat_mutex_check.h"   // the locks are checked: none is taken twice or released unheld
 
 static int writes;   // the picks file's writes
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {

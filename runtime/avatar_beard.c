@@ -207,7 +207,11 @@ static SideLine side[SIDE_MAX];
 static int side_n;
 static enum { SIDE_UNREAD, SIDE_READ, SIDE_REFUSED } side_state;
 static uint64_t own_key;      // the line this creator visit added or renamed last: an edit of that record may rename it
-static PlatMutex side_lock;   // the table: the creator's thread changes it, a present or the exit writes it
+// The table's lock. It is not recursive, so each holder takes it once and calls nothing that takes it again:
+// avatar_beard_pick around its side_put, avatar_beard_loaded for its whole body (the creator's thread changes the
+// table), side_flush around the file's write (a present or the exit), and field_picks around its side_find (the
+// field's read). No other lock is taken while it is held.
+static PlatMutex side_lock;
 static int side_dirty;        // atomic: the table has changes the file does not have
 static uint64_t side_changed; // frame_step_ticks() of the last change (the creator's thread alone)
 
@@ -429,7 +433,7 @@ uint32_t avatar_beard_item(uint64_t ui, uint32_t index, uint32_t cur, uint64_t v
     return e >= b + 8 ? LD32(b + 4) : cur;   // the game's second id: every style item looks like the face's own
 }
 
-static void pick(uint64_t ui, int upper, uint32_t index) {
+void avatar_beard_pick(uint64_t ui, int upper, uint32_t index) {
     if (!feature_on() || face_of(ui) >= MALE_FACES) return;
     int i = upper ? 0 : 1;
     st[i] = index <= n_style[i] ? index : 0;
@@ -441,7 +445,7 @@ static void pick(uint64_t ui, int upper, uint32_t index) {
     last_key = key;
 }
 
-static void loaded(uint64_t ui, uint64_t rec) {
+void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     uint32_t face = face_of(ui);
     if (!feature_on() || face >= MALE_FACES) return;
     plat_mutex_lock(&side_lock);
@@ -504,18 +508,6 @@ static void loaded(uint64_t ui, uint64_t rec) {
     if (!hovering && !fresh) side_put(key, st[0], st[1], prev, 0);
     if (verbose())
         rt_log("avatar beard: record %016llx flags %#x, fresh %d, hovering %d -> Mustache %u, Beard %u", (unsigned long long)key, flags, fresh, hovering, st[0], st[1]);
-    plat_mutex_unlock(&side_lock);
-}
-
-void avatar_beard_pick(uint64_t ui, int upper, uint32_t index) {
-    plat_mutex_lock(&side_lock);
-    pick(ui, upper, index);
-    plat_mutex_unlock(&side_lock);
-}
-
-void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
-    plat_mutex_lock(&side_lock);
-    loaded(ui, rec);
     plat_mutex_unlock(&side_lock);
 }
 

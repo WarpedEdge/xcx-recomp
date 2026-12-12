@@ -38,8 +38,7 @@ void rt_log(const char *fmt, ...) {
 static uint64_t now_ns = 1000000000ull;
 uint64_t plat_now_ns(void) { return now_ns; }
 #define MS 1000000ull
-void plat_mutex_lock(PlatMutex *m) { (void)m; }   // one thread
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+#include "plat_mutex_check.h"   // the locks are checked: none is taken twice or released unheld
 
 static int all_mapped(uint64_t a, uint64_t n) {
     if (a < BASE || n > SIZE || a - BASE > SIZE - n) return 0;
