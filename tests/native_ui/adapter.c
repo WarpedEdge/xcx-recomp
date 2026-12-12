@@ -65,7 +65,7 @@ static int fake_join(const char *code){fake_calls[3]++;fake_wait=online_addon_wa
 static void fake_leave(void){fake_leaves++;mod_native_ui_confirm(MOD_NATIVE_LEAVE);}
 static const OnlineAddon fake_addon={.size=sizeof(OnlineAddon),.name="fake",.options=(1u<<OPT_FRIENDS)|(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE),.create=fake_create,.join=fake_join,.friends=fake_friends,.leave=fake_leave};
 static unsigned toast_posts;static uint64_t toast_manager,toast_id;
-static unsigned busy_ons,busy_offs;static uint64_t busy_holder; // the game's busy window: each open and close, and what it was handed
+static unsigned busy_ons,busy_offs; // the game's busy window: each open and close
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  (void)c;(void)n;
@@ -76,7 +76,8 @@ uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  if(fn==0x7000000000ull+0x928f20){va_list ap;va_start(ap,n);toast_manager=va_arg(ap,uint64_t);toast_id=va_arg(ap,uint64_t);va_end(ap);toast_posts++;return 0;}
  if(fn==0x7000000000ull+0x92a0d4){answer_polls++;return (uint32_t)dialog_answer;}
  if(fn==0x7000000000ull+0x92a0a4){answer_consumed++;return 0;}
- if(fn==0x7000000000ull+0x40f1dc||fn==0x7000000000ull+0x40f1ec){va_list ap;va_start(ap,n);busy_holder=va_arg(ap,uint64_t);va_end(ap);
+ if(fn==0x7000000000ull+0x40f1dc||fn==0x7000000000ull+0x40f1ec){va_list ap;va_start(ap,n);uint64_t held=va_arg(ap,uint64_t);va_end(ap);
+  assert(held&&held==fake_guest_word(0x7001dc1410ull)); // every call is handed the holder the adapter read (the game's accessors reload it and ignore the argument)
   if(fn==0x7000000000ull+0x40f1dc){assert(busy_ons==busy_offs);busy_ons++;}else{assert(busy_ons==busy_offs+1);busy_offs++;} // on only when off, off only when on
   return 0;}
   abort();
@@ -197,11 +198,11 @@ int main(void){
   assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_FAILED&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
   fake_self=-1;fake_ret[2]=2;
   // The game's busy window: on from the Confirm while the answer is pending, off when the wait ends by any road. The fixture counts each open
-  // and close (and checks in rt_call that they alternate) and records the holder the accessor is handed.
+  // and close and checks in rt_call, on every call, that they alternate and that the accessor is handed the holder the adapter read.
   {
    unsigned on=busy_ons,off=busy_offs;fake_ret[2]=fake_ret[3]=2;
    // Pending create: open at once, once; still open on later frames; the report alone does not close it, the state hook that reads it does, first.
-   assert(confirm_option_fake(0xb)&&busy_ons==on+1&&busy_offs==off&&busy_holder==0x1234);
+   assert(confirm_option_fake(0xb)&&busy_ons==on+1&&busy_offs==off);
    for(unsigned i=0;i<3;++i)assert(state_hook(B+0x71631c)&&view_state()==0xc&&busy_ons==on+1&&busy_offs==off);
    assert(online_addon_report(OPEN_WAIT,ONLINE_ADDON_OK,NULL)&&busy_offs==off);
    assert(state_hook(B+0x71631c)&&view_state()==0&&busy_ons==on+1&&busy_offs==off+1);
