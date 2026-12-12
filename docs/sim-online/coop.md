@@ -273,8 +273,9 @@ What it does:
    squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
    come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
    and does not host a squad the game called failed. While a pending answer is awaited the squad screen shows the game's
-   own busy window, and it closes when the wait ends, however it ends. Only the card hooks call the handlers, so the routing
-   doesn't change with this.
+   own busy window, and it closes when the wait ends: by the answer, the timeout or the player leaving the screen. Two cases leave
+   it up: a forced return to the title that skips the squad hooks, and a restart of the mods (it stays up until the 20 seconds
+   are over). Only the card hooks call the handlers, so the routing doesn't change with this.
 
 ## Who works on which files
 
