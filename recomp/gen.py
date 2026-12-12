@@ -60,6 +60,7 @@ import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
+import avatar_hair  # noqa: E402
 import mod_state  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
@@ -243,10 +244,12 @@ def partition(est, max_fns, max_bytes, big_fn):
 class Emitter:
     """C for the functions of one module. starts is the set of every function start of the module."""
 
-    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False):
+    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False,
+                 avatar_hair_hook=False):
         # Everything the emitted text depends on is also in the --emit-cache keys (generator_key, module_key,
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
+        self.avatar_hair = avatar_hair_hook and avatar_hair.verified(mod)
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
         self.battle_music = battle_music.verified(mod)
@@ -489,6 +492,8 @@ class Emitter:
                 raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
             if self.regions and regions.entry(mod, entry):
                 raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.avatar_hair and avatar_hair.entry(mod, entry):
+                raise ValueError(f'Avatar hair: hook site {entry:#x} is in a function with an unresolved jump')
             if self.session_test and session_test.entry(mod, entry):
                 raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
             if self.native_ui and native_ui.entry(mod, entry):
@@ -519,6 +524,8 @@ class Emitter:
             if self.mod_state and (hook := mod_state.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.regions and (hook := regions.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.avatar_hair and (hook := avatar_hair.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.session_test and (hook := session_test.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -717,6 +724,10 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "mod_state.h"\n'
     if any(re.search(r'\bregion_\w+\(', s) for s in body):
         hook_header += '#include "regions.h"\n'
+    if any('creator_ui_' in s for s in body):
+        hook_header += '#include "creator_ui.h"\n'
+    if any('avatar_hair_' in s for s in body):
+        hook_header += '#include "avatar_hair.h"\n'
     return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
             + '\n\n'.join(body) + '\n')
 
@@ -976,11 +987,15 @@ def main():
                     help='reload X19-X29 and SP after every call too, instead of trusting AAPCS64 (slower; for '
                          'telling a broken callee from a generator bug)')
     ap.add_argument("--mod-menu-hook", action="store_true", help="validated XCX 2.0.0 registered Online-child insertion")
+    ap.add_argument('--avatar-hair-hook', action='store_true',
+                    help="validated XCX 2.0.0 character creator hooks: every hairstyle of the avatar's gender on every face "
+                         '(docs/character-creator.md)')
     ap.add_argument('--emit-cache', action='store_true',
                     help=f'skip chunks whose inputs are unchanged since the last run into --out (<mod>/{EMIT_CACHE}); '
                          'for development builds that keep --out between runs')
     args = ap.parse_args()
-    opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook}
+    opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook,
+            'avatar_hair_hook': args.avatar_hair_hook}
 
     t0 = time.perf_counter()
     mods = layout(args.exefs)
@@ -1003,6 +1018,8 @@ def main():
     native_ui.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
+    if args.avatar_hair_hook:
+        avatar_hair.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
     want = args.modules.split(',')
     unknown = set(want) - {n for n, _, _ in mods}
