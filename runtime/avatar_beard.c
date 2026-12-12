@@ -154,14 +154,23 @@ static int feature_on(void) {
 // The first line is SIDE_HEAD, then one line "<record key, 16 hex digits> <Mustache style> <Beard style>" per avatar,
 // the line used the longest time ago first. A file this build can't read whole (another first line, more lines than
 // SIDE_MAX, a read error) is left as it is: nothing is written to it for the rest of the run.
+//
+// Changes go to the table, and the file is written once nothing changed for SIDE_IDLE ticks (the creator's update),
+// when the creator closes (avatar_beard_present, each present) and when the game exits (avatar_beard_flush). A line the
+// file may have is never renamed: a saved game can hold that record. An edit of it adds a line, and SIDE_MAX bounds the
+// file; only a line this visit added and that was not written since (a slider dragged) is renamed.
 #define SIDE_NAME "facial-hair.txt"
 #define SIDE_HEAD "xcx-facial-hair-sidecar 1"
 #define SIDE_MAX 512
-typedef struct { uint64_t key; uint8_t st[2]; } SideLine;
+#define SIDE_IDLE 60          // ticks (60 Hz) without a change before the file is written
+typedef struct { uint64_t key; uint8_t st[2], written; } SideLine;   // written: the file may have the line
 static SideLine side[SIDE_MAX];
 static int side_n;
 static enum { SIDE_UNREAD, SIDE_READ, SIDE_REFUSED } side_state;
-static uint64_t own_key;   // the line this creator visit added or renamed last: an edit of that record renames it
+static uint64_t own_key;      // the line this creator visit added or renamed last: an edit of that record may rename it
+static PlatMutex side_lock;   // the table: the creator's thread changes it, a present or the exit writes it
+static int side_dirty;        // atomic: the table has changes the file does not have
+static uint64_t side_changed; // frame_step_ticks() of the last change (the creator's thread alone)
 
 static int side_path(char *out, size_t cap) {
     const char *dir = rt_config()->profile;
@@ -211,7 +220,7 @@ static void side_load(void) {
             side_refuse(path, "has more lines than this build keeps");
             return;
         }
-        side[side_n++] = (SideLine){k, {(uint8_t)a, (uint8_t)b}};
+        side[side_n++] = (SideLine){k, {(uint8_t)a, (uint8_t)b}, 1};
     }
     if (ferror(f)) {   // a read error partway: the lines after it are not known, so the file is not ours to rewrite
         fclose(f);
@@ -222,14 +231,37 @@ static void side_load(void) {
     rt_log("avatar beard: %d lines read from %s%s", side_n, path, skipped ? " (some lines were not ours and are dropped at the next write)" : "");
 }
 
+// Under side_lock. Every line counts as written afterwards, also when the write failed: the file may have it.
 static void side_save(void) {
     char path[ROMFS_MOD_PATH_CAP];
     if (side_state != SIDE_READ || !side_path(path, sizeof path)) return;
     static char buf[sizeof SIDE_HEAD + SIDE_MAX * 24];   // a line is at most 16 + 1 + 1 + 1 + 1 + 1 characters
     int n = snprintf(buf, sizeof buf, SIDE_HEAD "\n");
-    for (int i = 0; i < side_n; i++)
+    for (int i = 0; i < side_n; i++) {
         n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1]);
+        side[i].written = 1;
+    }
     if (!plat_file_write_atomic(path, buf, (size_t)n)) rt_log("avatar beard: cannot write %s", path);
+}
+
+// The table changed (under side_lock, on the creator's thread): the file is written once it stays so for SIDE_IDLE.
+static void side_mark(void) {
+    side_changed = frame_step_ticks();
+    __atomic_store_n(&side_dirty, 1, __ATOMIC_RELEASE);
+}
+
+static void side_flush(void) {
+    plat_mutex_lock(&side_lock);
+    if (__atomic_exchange_n(&side_dirty, 0, __ATOMIC_ACQ_REL)) side_save();
+    plat_mutex_unlock(&side_lock);
+}
+
+void avatar_beard_present(void) {
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE) && !creator_ui()) side_flush();
+}
+
+void avatar_beard_flush(void) {
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE)) side_flush();
 }
 
 static int side_find(uint64_t key) {
@@ -247,14 +279,15 @@ static int side_touch(int i) {
     return side_n - 1;
 }
 
-// The picks of the record key. prev is the record loaded before it: when key is an edit of prev (a slider step, a
-// colour) and prev's line is one this visit added, that line is renamed to key, so editing an avatar keeps one line.
-// A line the file had before this visit (a saved avatar's) is never renamed.
+// The picks of the record key (under side_lock). prev is the record loaded before it: when key is an edit of prev (a
+// slider step, a colour) and prev's line is one this visit added and the file does not have yet, that line is renamed
+// to key, so a slider drag keeps one line. Any other edit adds a line: a line the file may have is never renamed.
 static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev) {
     int i = side_find(key);
     if (side_state != SIDE_READ) return;
-    int changed = 0;
-    if (i < 0 && prev && prev == own_key && (i = side_find(prev)) >= 0) {
+    int changed = 0, j;
+    if (i < 0 && prev && prev == own_key && (j = side_find(prev)) >= 0 && !side[j].written) {
+        i = j;
         side[i].key = key;
         own_key = key;
         changed = 1;
@@ -267,7 +300,7 @@ static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev) {
             side_n--;
         }
         i = side_n++;
-        side[i] = (SideLine){key, {0, 0}};
+        side[i] = (SideLine){key, {0, 0}, 0};
         own_key = key;
         changed = 1;
     }
@@ -276,7 +309,7 @@ static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev) {
     side[i].st[1] = (uint8_t)low;
     side_touch(i);
     if (!changed) return;
-    side_save();
+    side_mark();
     if (verbose()) rt_log("avatar beard: %s %016llx -> Mustache %u, Beard %u (%d lines)", SIDE_NAME, (unsigned long long)key, up, low, side_n);
 }
 
@@ -336,13 +369,16 @@ void avatar_beard_pick(uint64_t ui, int upper, uint32_t index) {
     st[i] = index <= n_style[i] ? index : 0;
     rt_log("avatar beard: %s item %u picked", upper ? "Mustache" : "Beard", st[i]);
     uint64_t key = record_key(ui + UI_RECORD);
+    plat_mutex_lock(&side_lock);
     side_put(key, st[0], st[1], last_key);
+    plat_mutex_unlock(&side_lock);
     last_key = key;
 }
 
 void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     uint32_t face = face_of(ui);
     if (!feature_on() || face >= MALE_FACES) return;
+    plat_mutex_lock(&side_lock);
     uint8_t flags = (uint8_t)LD8(rec + RECORD_FLAGS);
     uint8_t cur[RECORD_BYTES];
     for (int i = 0; i < RECORD_BYTES; i++) cur[i] = (uint8_t)LD8(rec + i);
@@ -363,7 +399,7 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     uint8_t known[2] = {0, 0};
     if (k >= 0) {
         memcpy(known, side[side_touch(k)].st, sizeof known);
-        if (k != side_n - 1) side_save();   // the file keeps the order lines are dropped in
+        if (k != side_n - 1) side_mark();   // the file keeps the order lines are dropped in
         own_key = 0;
     }
     if (fresh && diff > EDIT_BYTES && tab >= 3) preset_pending = 0;
@@ -389,6 +425,7 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     if (!hovering && !fresh) side_put(key, st[0], st[1], prev);
     if (verbose())
         rt_log("avatar beard: record %016llx flags %#x, fresh %d, hovering %d -> Mustache %u, Beard %u", (unsigned long long)key, flags, fresh, hovering, st[0], st[1]);
+    plat_mutex_unlock(&side_lock);
 }
 
 // ---- the head's components
@@ -473,7 +510,9 @@ static int grid_items(uint64_t g) {
 }
 
 void avatar_beard_tick(uint64_t ui) {
-    if (!ui || !feature_on()) return;
+    if (!ui) return;
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE) && frame_step_ticks() - side_changed >= SIDE_IDLE) side_flush();
+    if (!feature_on()) return;
     uint32_t tab = LD16(ui + UI_TAB);
     if (tab < 3) {   // back at the gender or base selection: the picks belonged to the avatar that was left
         if (st[0] || st[1] || have_rec) rt_log("avatar beard: back at the base selection: the picks are cleared");

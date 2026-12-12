@@ -33,3 +33,8 @@ uint32_t avatar_beard_item(uint64_t ui, uint32_t index, uint32_t cur, uint64_t v
 void avatar_beard_pick(uint64_t ui, int upper, uint32_t index);
 // The record loader (main+0x769ee0) just set the creator's words from the avatar record rec: the picked items are put back.
 void avatar_beard_loaded(uint64_t ui, uint64_t rec);
+// Each present (runtime/boot.c rt_frame_presented): the picks file is written once the creator is gone, if it changed.
+// One atomic load while nothing changed.
+void avatar_beard_present(void);
+// The game exits: the picks file is written if it changed.
+void avatar_beard_flush(void);

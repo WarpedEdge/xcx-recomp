@@ -38,10 +38,11 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 
 `<profile>/facial-hair.txt`. The first line is `xcx-facial-hair-sidecar 1`, then one line `<key> <Mustache style> <Beard style>` per avatar, the line used the longest time ago first. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits.
 
-- It is written when a pick changes, when an edit renames the line this visit added, and when loading a saved avatar moves its line last. An edit renames only a line this visit added; a line the file had before (a saved avatar's) is never renamed.
+- A change (a pick, an edit of an avatar that wears a style, a saved avatar's line moved last) is written once a second passed without another (60 ticks, checked by the creator's update), when the creator closes (the first present after it is gone) and when the game exits (the window closed, the game's own exit, the end of a `--seconds` run).
+- A line the file has is never renamed, since a saved game can hold the record it is for: an edit of that avatar adds a line, and the 512-line limit bounds the file. Only a line this visit added and that is not written yet takes the edit's key, so a slider dragged in one go leaves one line.
 - It holds at most 512 lines. A new line beyond that drops the one used the longest time ago, with a log line.
 - A file this build cannot read whole is left as it is, and the picks of that run are not kept (one log line): another first line, more than 512 lines, a file that exists but cannot be opened, or a read that fails partway. Lines that are not ours (another shape, a style above the limits) are skipped and dropped at the next write.
-- Limits: two avatars whose records differ only in the two bits share a line. An avatar saved from the creator's save list and then edited in the same visit keeps its old line and gets a new one when a style is picked again.
+- Limits: two avatars whose records differ only in the two bits share a line. An avatar saved from the creator's save list less than a second after a pick, and edited before that pick is written, loses its line to the edit's key.
 
 ## What the hooks cost
 
@@ -51,8 +52,9 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 | Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store |
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
-| Pick handler, record loader | once per pick or apply | a record hash; a file write only when something changed |
-| Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: one atomic load and a compare. With it: about twenty loads, no file access |
+| Pick handler, record loader | once per pick or apply | a record hash; no file access |
+| Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |
+| Each present (`runtime/boot.c` `rt_frame_presented` calls `avatar_beard_present`) | every frame | one atomic load; the picks file's write once, at the first present after the creator closed with a change not written |
 
 The manifest is read once at start and again only when the enabled mods change (`romfs_mods_generation`).
 
