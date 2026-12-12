@@ -77,10 +77,10 @@ int plat_clipboard_set(const char *u){snprintf(clip,sizeof clip,"%s",u);clip_cal
 // The passcode entry: the adapter starts text_entry_run on a thread of its own. The fixture starts none; it keeps the thread's function and runs it
 // when a case has the player answer (player_answers), so "the entry is open" is the time before that call.
 static void (*entry_fn)(void *);static void *entry_arg;static unsigned spawns,blocks_on,blocks_off;
-static int entry_confirmed,entry_max,entry_min;static const char *entry_text;
+static int entry_confirmed,entry_max,entry_min,entry_game_presents;static const char *entry_text;
 int plat_thread_spawn(PlatThreadFn fn,void *arg,const char *name,size_t stack){(void)name;(void)stack;if(entry_fn)return 0;entry_fn=fn;entry_arg=arg;spawns++;return 1;}
 void input_block(int on){if(on)blocks_on++;else blocks_off++;}
-int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){entry_max=req->max_len;entry_min=req->min_len;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
+int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
@@ -147,6 +147,7 @@ static void entry_cases(void){
  assert(open_entry()&&spawns==before+1&&entry_fn&&poll_state()&&poll_state()&&view_state()==0x12&&fake_calls[3]==calls);
  // The answer is read once the thread has finished; the typed text goes to join. The request asks for 1 to 64 characters, and input was blocked and given back.
  assert(player_answers(1,"ab-12")&&entry_max==ONLINE_ADDON_PASSCODE_MAX&&entry_min==1&&blocks_on==blocks_off);
+ assert(entry_game_presents==1); // the game keeps presenting beside this entry: the front end must not repeat frames of its own
  assert(poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1&&!strcmp(fake_text,"ab-12")&&finish_join());
  // The longest passcode goes through; one character more is over the cap and ends as not found without asking the add-on.
  char longest[ONLINE_ADDON_PASSCODE_MAX+2];memset(longest,'7',sizeof longest);longest[ONLINE_ADDON_PASSCODE_MAX]=0;calls=fake_calls[3];

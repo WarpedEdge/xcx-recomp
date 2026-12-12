@@ -501,6 +501,7 @@ static void entry_main(void *arg) {
     for (size_t i = 0; ENTRY_PROMPT[i]; i++) request.prompt[i] = (uint8_t)ENTRY_PROMPT[i];
     request.max_len = ONLINE_ADDON_PASSCODE_MAX;
     request.min_len = 1;
+    request.game_presents = 1; // the squad screen keeps running behind the entry, and the overlay draws it in the game's own presents
     input_block(1);
     entry.confirmed = text_entry_run(&request, entry.text, sizeof entry.text / sizeof entry.text[0], &entry.units);
     input_block(0);
