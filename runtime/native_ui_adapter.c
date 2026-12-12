@@ -110,7 +110,13 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     code[sizeof code - 1] = 0;
     if (r != 1 || option == MOD_NATIVE_PLAY_WITH_FRIENDS) return r; // nothing waits for the friends option: no answer to give
     // What a handler that returned 1 shows on the details screen: create's passcode buffer or the typed join text, with the mode the card implies.
+    // Create's buffer is the add-on's own: it may hold text that is not passcode-shaped (a space, an underscore). Such a code is not shown or
+    // refused; the screen opens with an empty field, since refusing it would end a squad the add-on is hosting in the create-failed window.
     const char *pass = option == MOD_NATIVE_CREATE_PRIVATE ? code : text;
+    if (pass && *pass && !mod_native_ui_passcode_valid(pass)) {
+        rt_log("native ui: the %s is not a passcode (letters, digits and hyphens, 1 to %d): the details screen shows no code", option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text", ONLINE_ADDON_PASSCODE_MAX);
+        pass = NULL;
+    }
     OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL,
                                   .mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED};
     if (!(details_enabled() ? mod_native_ui_addon_report_details(wait, &details) : mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL))) {

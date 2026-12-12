@@ -459,6 +459,10 @@ int main(void){
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
     d.field=NULL;assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!open_text[0]&&clip_calls==clips+2&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
     d.passcode="ABC-12";d.field="NOPE";assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+2);hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); } // a code that fits is shown, not copied
+  // A create buffer that is not passcode-shaped (a space, an underscore) is not refused: the screen opens with an empty field, no failure window, no leave.
+  { unsigned leaves=fake_leaves,opens=details_opens;fake_ret[2]=1;snprintf(fake_pass,sizeof fake_pass,"ab c_d");
+    assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_CREATED&&!open_text[0]&&fake_leaves==leaves);
+    snprintf(fake_pass,sizeof fake_pass,"31337");fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
   // The timer label is a row of the message table: written while the screen is open, put back when it closes.
   { d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:"};assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&row_says(MESSAGE_LABEL_ROW,"Players:"));
     Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;rt_native_ui_hook(9,&c);assert(row_says(MESSAGE_LABEL_ROW,NULL));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
