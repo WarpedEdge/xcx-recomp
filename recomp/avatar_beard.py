@@ -79,6 +79,13 @@ def after(mod, address):
     return None
 
 
+# Written into main_table.c of a build that has these hooks (gen.py table_text), which the install step compiles next to
+# the generated code: runtime/romfs_mods.c asks it at start-up, and its weak copy in the runtime library, built before
+# any game is lifted, answers 0 for every other build.
+TABLE_TEXT = ('\n// runtime/romfs_mods.c: this build has the Mustache and Beard hooks, so facial hair head mods are served\n'
+              'int avatar_beard_hooks_built(void) { return 1; }\n')
+
+
 def validate_patches(table):
     """An instruction patch on a hook's site would replace the instruction the hook is verified against and sits beside."""
     for off in table.sites.get('main', {}):

@@ -883,7 +883,8 @@ def emit(tasks, jobs, init_args, on_result):
                   f'worker{"s" * (jobs > 1)}', file=sys.stderr, flush=True)
 
 
-def table_text(name, addrs):
+def table_text(name, addrs, beard_hooks=False):
+    """The module's function table; for main lifted with the Mustache and Beard hooks also avatar_beard.TABLE_TEXT."""
     lines = [header(f'{name} function table'), '#include "cpu.h"\n\n']
     lines += [f'void {fname(a)}(Cpu *c);\n' for a in addrs]
     lines.append(f'\nconst uint64_t {name}_fn_addrs[] = {{\n')
@@ -891,6 +892,8 @@ def table_text(name, addrs):
     lines.append(f'\n}};\nconst GuestFn {name}_fn_ptrs[] = {{\n')
     lines.append(',\n'.join(fname(a) for a in addrs))
     lines.append(f'\n}};\nconst uint64_t {name}_fn_count = {len(addrs)};\n')
+    if beard_hooks:
+        lines.append(avatar_beard.TABLE_TEXT)
     return ''.join(lines)
 
 
@@ -1017,20 +1020,6 @@ def main():
         del main
     write_layout(mods, args.out)
     write_if_changed(args.out / 'mod_menu_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define MOD_MENU_HOOKS ' + str(int(args.mod_menu_hook)) + '\n')
-    # runtime/romfs_mods.c leaves a facial hair head mod out of a build without the Mustache and Beard hooks, which only a
-    # verified 2.0.0 main gets
-    beard_hooks = False
-    if args.avatar_hair_hook and 'main' in args.modules.split(','):
-        main = Module('main', args.exefs / 'main', next(b for n, b, _ in mods if n == 'main'), 'c')
-        beard_hooks = avatar_beard.verified(main)
-        del main
-        if not beard_hooks:
-            print('avatar beard: main is not the verified 2.0.0 build, AVATAR_BEARD_HOOKS 0 (facial hair head mods '
-                  'are left out)', file=sys.stderr, flush=True)
-    elif args.avatar_hair_hook:
-        print('avatar beard: main is not in --modules, AVATAR_BEARD_HOOKS 0 (facial hair head mods are left out)',
-              file=sys.stderr, flush=True)
-    write_if_changed(args.out / 'avatar_beard_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define AVATAR_BEARD_HOOKS ' + str(int(beard_hooks)) + '\n')
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
@@ -1047,6 +1036,9 @@ def main():
         avatar_beard.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
     want = args.modules.split(',')
+    if args.avatar_hair_hook and 'main' not in want:
+        print('avatar beard: main is not in --modules: main_table.c keeps what the last lift of main wrote about the '
+              'Mustache and Beard hooks', file=sys.stderr, flush=True)
     unknown = set(want) - {n for n, _, _ in mods}
     if unknown:
         raise SystemExit(f'not in {args.exefs}: {", ".join(sorted(unknown))}')
@@ -1060,6 +1052,11 @@ def main():
         t = time.perf_counter()
         path = args.exefs / name
         mod = Module(name, path, base, 'c')
+        # runtime/romfs_mods.c serves a facial hair head mod only in a build whose main_table.c says it has the hooks
+        beard_hooks = args.avatar_hair_hook and name == 'main' and avatar_beard.verified(mod)
+        if args.avatar_hair_hook and name == 'main' and not beard_hooks:
+            print('avatar beard: main is not the verified 2.0.0 build: no Mustache and Beard hooks, and facial hair head '
+                  'mods are not served', file=sys.stderr, flush=True)
         patches.check(table, mod, name)
         starts, dstats = discover(mod, patches.call_targets(table, name, base))
         est = estimate_sizes(mod, starts)
@@ -1082,7 +1079,7 @@ def main():
         starts_abs[name] = abs_starts
         info[name] = {'base': base, 'lo': mod.lo, 'hi': mod.hi, 'emitted': abs_starts[:n].tolist(),
                       'chunks': len(chunks), 'discover': dstats, 'discover_seconds': time.perf_counter() - t,
-                      'moddir': moddir}
+                      'moddir': moddir, 'beard_hooks': beard_hooks}
         print(f'{name}: {dstats["functions"]} functions ({dstats["seeds"]} seeds, {dstats["rounds"]} rounds), '
               f'{len(chunks)} chunks, discovery {time.perf_counter() - t:.1f}s', file=sys.stderr, flush=True)
         del mod
@@ -1154,7 +1151,7 @@ def main():
             stats.update(r['stats'])
             unsupported.update(r['unsupported'])
         t = time.perf_counter()
-        table_written = write_if_changed(moddir / f'{name}_table.c', table_text(name, d['emitted']))
+        table_written = write_if_changed(moddir / f'{name}_table.c', table_text(name, d['emitted'], d['beard_hooks']))
         removed = remove_stale(moddir, name, d['chunks'], errors)
         manifest = {
             'module': name,

@@ -6,8 +6,9 @@
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
 // again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b), the other parts'
 // claims on the archive's lookups (twenty parts, any number; asked when no mod has a file, and when no mod has any file
-// at all), the world raster's paint files, and that a facial hair head mod is left out (this check is a build without
-// the facial hair hooks). Prints "ok <checks>" or a FAIL line per check that fails.
+// at all), the world raster's paint files, and a facial hair head mod's files: the game's in a build without the facial
+// hair hooks, a mod's in one with them (ROMFS_CHECK_BEARD_HOOKS=1: tests/romfs_mods_test.py links the check with the
+// avatar_beard_hooks_built gen.py writes into main_table.c). Prints "ok <checks>" or a FAIL line per check that fails.
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
@@ -337,22 +338,34 @@ int main(void) {
     plat_mutex_unlock_shared(&lock);
     verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
 
-    // a facial hair head mod (its manifest beside romfs/) is left out of a build without the facial hair hooks, which
-    // this check is (no avatar_beard_config.h); the same folder without the manifest is an ordinary mod
+    // a facial hair head mod (its manifest beside romfs/): its files are the game's in a build without the facial hair
+    // hooks (the runtime library's weak avatar_beard_hooks_built) and a mod's in one with them; the other mods' files
+    // are served either way, and the same folder without the manifest is an ordinary mod
+    const char *want = getenv("ROMFS_CHECK_BEARD_HOOKS");
+    int hooks = want && !strcmp(want, "1");
+    verify(avatar_beard_hooks_built() == hooks, "the build's facial hair hooks are the ones linked");
     put("c/romfs/chr/fc/fc111002.wimdo", "c's head");
     put("c/facial-hair-styles.txt", "xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
     put("romfs-enabled.txt", "a\nc\n");
     game_reads();
-    verify(!romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out), "a facial hair head mod is left out");
-    verify(romfs_mod_file("rom:/bdat/x.bdat", out, sizeof out) && strstr(out, "/a/romfs/bdat/x.bdat"),
-           "the other mods are served beside a facial hair head mod left out");
+    char head[1026] = "chr/fc/fc111002.wimdo", other[1026] = "f/whole.bin";
+    if (hooks) {
+        verify(declines_key(head, 77) == (uint64_t)(uintptr_t)head, "with the hooks, a facial hair head mod's file is a mod's");
+        verify(romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out) && strstr(out, "/c/romfs/chr/fc/fc111002.wimdo"),
+               "with the hooks, a direct open gets the head mod's file");
+    } else {
+        verify(declines_key(head, 77) == 77, "without the hooks, a facial hair head mod's file is the game's");
+        verify(!romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out),
+               "without the hooks, a direct open gets the game's head too");
+    }
+    verify(declines_key(other, 77) == (uint64_t)(uintptr_t)other, "the other mods are served beside a facial hair head mod");
     char manifest[4200];
     snprintf(manifest, sizeof manifest, "%s/c/facial-hair-styles.txt", getenv("XCX_MOD_DIR"));
     remove(manifest);
     put("romfs-enabled.txt", "c\na\n");
     game_reads();
-    verify(romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out) && strstr(out, "/c/romfs/chr/fc/fc111002.wimdo"),
-           "the same mod without its manifest is served");
+    snprintf(head, sizeof head, "chr/fc/fc111002.wimdo");
+    verify(declines_key(head, 77) == (uint64_t)(uintptr_t)head, "the same mod without its manifest is served");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;
