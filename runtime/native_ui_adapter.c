@@ -312,11 +312,22 @@ static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) 
     ST8(view + 0x94, option == MOD_NATIVE_CREATE_PRIVATE ? STATE_CREATE_WAIT : STATE_JOIN_WAIT);
     return r;
 }
+// The wait is over for this screen without the state hook having seen it end (the view was replaced or left, say when the game went back
+// to the title): close the window the wait opened, and forget the wait. Called from the squad screen's own hooks only: the state hook
+// when the view is in any other state than the wait's, and the idle hook, which runs only while the view is idle (state 0).
+static void busy_abandon(Cpu *c) {
+    if (!busy_shown) return;
+    busy_set(c, 0);
+    waiting_option = -1;
+    local_failure = 0;
+    rt_log("native ui: the wait is no longer on this screen; its busy window is closed");
+}
 static int squad_state(Cpu *c) {
     uint64_t view = c->x[0];
     if (!readable_writable(view, 0xc8)) return 0;
     toast_tick(c);
     unsigned state = LD8(view + 0x94);
+    if (waiting_option < 0 || (state != STATE_CREATE_WAIT && state != STATE_JOIN_WAIT)) busy_abandon(c);
     if (state == STATE_CREATE_DIALOG || state == STATE_JOIN_DIALOG) {
         unsigned option = state == STATE_CREATE_DIALOG ? MOD_NATIVE_CREATE_PRIVATE : MOD_NATIVE_PLAY_PRIVATE;
         if (card_route(option) != OWN_EXT) return 0; // simulated online's dialog (or the game's): its own code answers it
@@ -426,6 +437,7 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         if (caller != MAIN + 0x71632c) return 0; // the caller test first: 0xc8860 is the generic "online manager up?" query, any caller on any thread
         toast_expire(); // a toast row of an add-on that has since been withdrawn is still put back
         toast_tick(c); // the state hook is not called in idle (state 0), so the toast is driven from here too
+        busy_abandon(c); // idle: no wait runs on this screen, so a busy window still up is left over
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_INPUT:
