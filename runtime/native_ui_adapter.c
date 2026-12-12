@@ -576,6 +576,9 @@ static int squad_state(Cpu *c) {
     if (!readable_writable(view, 0xc8)) return 0;
     toast_tick(c);
     unsigned state = LD8(view + 0x94);
+    // State 1 is the squad screen's exit flag: the start button sent the view there through state 0x11, so the details screen's fade-out is over.
+    // The hooks of the details screen stand down now, not at the next squad screen build. (The update calls this hook for any state but 0.)
+    if (state == 1 && view == atomic_load(&details_view)) atomic_store(&details_closing, 0);
     if (waiting_option < 0 || (state != STATE_CREATE_WAIT && state != STATE_JOIN_WAIT)) busy_abandon(c);
     if (state == STATE_CREATE_DIALOG || state == STATE_JOIN_DIALOG) {
         unsigned option = state == STATE_CREATE_DIALOG ? MOD_NATIVE_CREATE_PRIVATE : MOD_NATIVE_PLAY_PRIVATE;

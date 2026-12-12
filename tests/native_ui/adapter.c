@@ -459,6 +459,8 @@ int main(void){
   { unsigned opens=details_opens;fake_ret[3]=1;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_JOINED&&!strcmp(open_text,"4242"));fake_ret[3]=2;
     Cpu c={0};ST32((uint64_t)close_page+0x70,0);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned starts=fake_starts;
     assert(!rt_native_ui_hook(9,&c)&&fake_starts==starts+1&&view_state()==0x11); // Start: the add-on's start, the squad screen leaves
+    assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out after Start: still answered while the view runs state 0x11
+    ST8((uint64_t)view_page+0x94,1);state_hook(B+0x71631c);assert(!hook(7,B+0x715c84,0,0,&r)&&!hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)); // the view's exit flag: the hooks stand down
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
   // The in-squad mode's button is the return button: no start. Create's own buffer (handler 1) is what the screen shows; nothing reported: an empty field.
   { d=(OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD};unsigned starts=fake_starts;
