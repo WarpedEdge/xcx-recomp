@@ -697,19 +697,25 @@ static void check_field(void) {
     answers[0].ctl = players, answers[0].answer = PLAYER_MODEL_YES;
     answers[1].ctl = party, answers[1].answer = PLAYER_MODEL_NO;
     answers[2].ctl = elma, answers[2].answer = PLAYER_MODEL_YES;   // never asked: not a male avatar
-    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
     head_init();
     ticks = 5000;
 
-    // three lines: another avatar's, the player's (Mustache 2, Beard 8), one that wears nothing
+    // five lines: another avatar's, the player's (Mustache 2, Beard 8, styles not known), one that wears nothing, one
+    // picked from another list of styles than the mod's, one from the mod's
     gd_fill(70);
     uint64_t nothing = gd_key();
+    gd_fill(100);
+    uint64_t stale = gd_key();
+    gd_fill(130);
+    uint64_t same = gd_key();
     gd_fill(40);
     uint64_t mine = gd_key();
     gd_fill(10);
-    char text[200];
-    snprintf(text, sizeof text, "xcx-facial-hair-sidecar 1\n%016llx 3 3\n%016llx 2 8\n%016llx 0 0\n", 0x1234ull,
-             (unsigned long long)mine, (unsigned long long)nothing);
+    char text[400];
+    snprintf(text, sizeof text, "xcx-facial-hair-sidecar 2\n%016llx 3 3 cdf26da00f3223d9\n%016llx 2 8 0000000000000000\n"
+             "%016llx 0 0 cdf26da00f3223d9\n%016llx 4 5 1111111111111111\n%016llx 1 8 cdf26da00f3223d9\n", 0x1234ull,
+             (unsigned long long)mine, (unsigned long long)nothing, (unsigned long long)stale, (unsigned long long)same);
     write_text(side_file, text);
 
     // the record has no line: no model is asked about, the numbered components are off, the game's own its own
@@ -754,19 +760,31 @@ static void check_field(void) {
     CHECK(questions == 4 && comp(C_UA) == UNSET, "a line of none: %d questions", questions);
     numbered_off("a line of none");
 
+    // a line picked from another list of styles: kept, nothing worn, no question; a line of the mod's styles: worn
+    gd_fill(100);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 4 && comp(C_UA) == UNSET, "a line of other styles: %d questions", questions);
+    numbered_off("a line of other styles");
+    gd_fill(130);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 5 && comp(C_U1) == 1.0f && comp(C_D8) == 1.0f && comp(C_U2) == 0.0f,
+          "a line of the mod's styles: %d questions, higeU1 %g, higeD8 %g", questions, comp(C_U1), comp(C_D8));
+
     // no game data (the title screen): no question
     gd_fill(40);
     put64((uint8_t *)(uintptr_t)GD_PTR, 0);
     ticks += 30;
     set_comp(players, C_UA, 1.0f);
-    CHECK(questions == 4, "no game data: %d questions", questions);
+    CHECK(questions == 5, "no game data: %d questions", questions);
 
     // without the mod: no question
     put64((uint8_t *)(uintptr_t)GD_PTR, addr(gamedata));
     ticks += 30;
     no_mod();
     set_comp(players, C_UA, 1.0f);
-    CHECK(questions == 4 && comp(C_UA) == UNSET, "no mod: %d questions", questions);
+    CHECK(questions == 5 && comp(C_UA) == UNSET, "no mod: %d questions", questions);
 }
 
 // The picks file is written once a second passed without a change, when the creator is gone and at the exit, once each.

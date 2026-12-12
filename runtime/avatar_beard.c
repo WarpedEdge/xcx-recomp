@@ -527,7 +527,8 @@ static struct { unsigned components, creator, field, loops, keys; uint64_t ns; u
 // The game data object keeps the player's avatar record GD_PLAYER_RECORD bytes in, in the layout the creator edits, so
 // its key finds the line the creator wrote for it. While that line has a style, a male avatar's head is styled with it
 // when player_model.c says its model is the player's own. Without one no model is asked about and every numbered
-// component stays off, as on any other model.
+// component stays off, as on any other model. A line whose picks were made from another list of styles than the
+// installed mod's (side_stale) wears nothing here either, as in the creator.
 #define GD_PLAYER_RECORD 0xf8
 #define FIELD_READ_GAP 30     // ticks between two reads of the player's record: each facial-hair loop sets eight components
 #define CTL_FLAGS 0x2bc       // u32 of the model controller: & AVATAR_MASK is AVATAR_MALE on a male avatar
@@ -547,7 +548,7 @@ static uint32_t field_picks(void) {
     if (gd) {
         plat_mutex_lock(&side_lock);
         int i = side_find(key);
-        if (i >= 0) w = side[i].st[0] | (uint32_t)side[i].st[1] << 8;
+        if (i >= 0 && !side_stale(i)) w = side[i].st[0] | (uint32_t)side[i].st[1] << 8;
         plat_mutex_unlock(&side_lock);
     }
     static uint64_t logged_key = 1;
