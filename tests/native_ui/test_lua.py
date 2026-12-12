@@ -126,7 +126,10 @@ class Registration(unittest.TestCase):
             out = self.run_mod(det, event='assert(host.native_ui.' + call + '==false)'); self.assertNotIn(' error ', out, call)
         out = self.run_mod(det, event='host.native_ui.report("failed",{},1)'); self.assertIn('alpha error event', out)
         # details_status is the owner's, and only for an add-on registered with details.
-        out = self.run_mod(det, event='assert(host.native_ui.details_status("2 / 4")==true)'); self.assertNotIn(' error ', out)
+        # With no screen open it is refused (false, not an error); with the adapter's screen open it is accepted, and refused again after the close.
+        out = self.run_mod(det, event='assert(host.native_ui.details_status("2 / 4")==false)'); self.assertNotIn(' error ', out)
+        out = self.run_mod(det, steps=('close', 'dstatus=1 / 4', 'screen=1', 'dstatus=2 / 4', 'screen=0', 'dstatus=3 / 4'))
+        self.assertEqual([l for l in out.splitlines() if l.startswith('dstatus')], ['dstatus 0', 'dstatus 1', 'dstatus 0'])
         out = self.run_mod('assert(' + ADDON + ')', event='assert(host.native_ui.details_status("2 / 4")==false)'); self.assertNotIn(' error ', out)
         out = self.run_mod(det, second='assert(host.native_ui.details_status("2 / 4")==false);assert(host.native_ui.report("ok",{},1)==false)'); self.assertNotIn(' error ', out)
     def test_toast_validates_text_and_owner(self):

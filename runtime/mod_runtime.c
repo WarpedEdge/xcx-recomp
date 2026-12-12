@@ -462,7 +462,7 @@ static int native_ui_report(lua_State *L){
 }
 
 // host.native_ui.details_status(text): changes the text where the details screen's countdown is (1 to 8 printable ASCII characters, for example "2 / 4")
-// while it is open. Returns true when accepted, false for another mod or an add-on registered without details.
+// while it is open. Returns true when accepted, false while no details screen is open, for another mod or for an add-on registered without details.
 static int native_ui_details_status(lua_State *L){
  ModState *m=owner(L);
  if(lua_type(L,1)!=LUA_TSTRING)return luaL_error(L,"native_ui details_status text must be a string");

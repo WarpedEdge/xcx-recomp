@@ -85,6 +85,7 @@ static void details_label_apply(const char *label);   // defined with the messag
 static void details_label_restore(void);
 static void details_status_apply(Cpu *c, uint64_t view);
 static atomic_int details_open;
+static void details_screen(int open) { atomic_store(&details_open, open); mod_native_ui_details_screen(open); } // the adapter's flag and the mod side's: details_status is taken only while it is open
 static atomic_int details_closing; // set by the close hook: the screen is still fading out, so the hooks keep answering until the squad screen runs again
 static atomic_uint_fast64_t details_view;
 static int details_mode;
@@ -156,7 +157,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     call(c, 0x8f0c84, 1, parent, 0, 0);
     atomic_store(&details_view, view);
     atomic_store(&details_closing, 0);
-    atomic_store(&details_open, 1);
+    details_screen(1);
     details_timer_calls = details_input_calls = 0;
     rt_log("native ui: Details screen opened (mode %d, %zu characters in the field)", details_mode, strlen(details_shown));
 }
@@ -187,7 +188,7 @@ static int details_hook(unsigned id, Cpu *c) {
         uint64_t squad = atomic_load(&details_view);
         int exits = leaves && readable_writable(squad, 0xc8);
         if (!leaves && manager) call(c, 0x928734, 2, manager, 0, 0); // Leave: clear it, the squad screen comes back below
-        atomic_store(&details_open, 0);
+        details_screen(0);
         atomic_store(&details_closing, 1); // the fade-out frames keep the add-on's text instead of the game's own 00:00:00
         details_label_restore();
         if (exits) {
@@ -222,7 +223,7 @@ static int squad_input(Cpu *c) {
             if (details_input_calls < 3) rt_log("native ui: squad screen input hook still called while the details screen is open (call %u)", ++details_input_calls);
             return 1;
         }
-        atomic_store(&details_open, 0); // a different squad screen view: the details screen is gone
+        details_screen(0); // a different squad screen view: the details screen is gone
         details_label_restore();
     }
     uint32_t input = (uint32_t)call(c, 0x40b93c, 1, 0, 0, 0);
@@ -687,6 +688,7 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         atomic_store(&details_open, 0); // a new squad screen view is being built: no details screen belongs to it
         atomic_store(&details_closing, 0);
         if (details_enabled()) { // only the details screen leaves a status or a label behind: without it nothing else runs here
+            mod_native_ui_details_screen(0);
             uint64_t manager = message_manager();
             if (manager) call(c, 0x928734, 2, manager, 0, 0); // an earlier start left status 1
             details_label_restore();

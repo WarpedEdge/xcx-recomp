@@ -428,6 +428,8 @@ int main(void){
   addon_test_override=&dets;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r);
   ST64((uint64_t)view_page+0x88,(uint64_t)view_page+0x300);ST8((uint64_t)view_page+0x94,0);publish(MOD_LOADED);fake_ret[2]=fake_ret[3]=2;
   OnlineAddonDetails d={.mode=ONLINE_ADDON_MODE_DEFAULT};
+  // No screen is open yet: the status text is refused, before the wait and during it.
+  assert(!online_addon_details_status("1 / 4")&&!mod_native_ui_details_status("alpha","1 / 4"));
   // Without details nothing of the details screen runs on a squad screen build: no status call, no label row. With it, the build clears the status.
   { static OnlineAddon plain;plain=fake_addon;addon_test_override=&plain;unsigned reads=status_reads,clears=status_clears;
     assert(hook(2,B+0x78bab4,0,0,&r)&&r==1&&status_reads==reads&&status_clears==clears);
@@ -437,6 +439,7 @@ int main(void){
   // A create that reports its passcode with the numbered wait: the busy window is up while it waits, then the screen opens with the code.
   { unsigned on=busy_ons,off=busy_offs,opens=details_opens;
     assert(confirm_option_fake(0xb)&&busy_ons==on+1&&busy_offs==off&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+    assert(!online_addon_details_status("1 / 4")); // during the wait: no screen yet, and the report would wipe it
     d.passcode="ABC123";assert(!online_addon_report_details(0,&d)&&!online_addon_report_details(OPEN_WAIT+1,&d)&&online_addon_report_details(OPEN_WAIT,&d));
     assert(!online_addon_report_details(OPEN_WAIT,&d)&&!online_addon_report(OPEN_WAIT,ONLINE_ADDON_OK,NULL)); // details, then OK: one answer per wait
     assert(state_hook(B+0x71631c)&&view_state()==0&&busy_offs==off+1&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"ABC123")&&!clip_calls); }
@@ -448,6 +451,7 @@ int main(void){
   assert(input(2,4,B+0x716338)&&input(2,0,B+0x716338)); // the squad screen takes no input while the details screen is on top (swallowed)
   { Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned leaves=fake_leaves;
     assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1&&LD8((uint64_t)view_page+0xb2)==1&&view_state()==0); // Leave: the add-on's leave, the squad screen returns
+    assert(!online_addon_details_status("2 / 4")&&!mod_native_ui_details_status("alpha","2 / 4")); // the screen closed: refused again
     assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out: still answered
     assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1); } // closed: the close hook does nothing more
   assert(!input(2,4,B+0x716338)&&!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r)); // the squad screen runs again: the hooks stand down

@@ -1,6 +1,6 @@
 // Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
 // behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
-// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | areport0=<status> | oreport0=<0|1> | oreportold=<0|1> | atoast=<text> | wait=begin | wait=end | wait=result
+// Steps: screen=<0|1> | dstatus=<text> | addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | areport0=<status> | oreport0=<0|1> | oreportold=<0|1> | atoast=<text> | wait=begin | wait=end | wait=result
 // ADDON_TEST_TAKEN=1 pretends another add-on registered first.
 #include "host.h"
 #include "mod_native_ui.h"
@@ -56,6 +56,8 @@ int addon_step(const char *arg) {
         else return 0;
         return 1;
     }
+    if (!strncmp(arg, "screen=", 7)) { mod_native_ui_details_screen(atoi(arg + 7)); printf("screen %d\n", atoi(arg + 7)); return 1; } // the adapter's open or close of the details screen
+    if (!strncmp(arg, "dstatus=", 8)) { printf("dstatus %d\n", mod_native_ui_details_status("alpha", arg + 8)); return 1; }
     if (!strncmp(arg, "areport=", 8)) {
         unsigned status = (unsigned)atoi(arg + 8);
         const char *colon = strchr(arg + 8, ':');

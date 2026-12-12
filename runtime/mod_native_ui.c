@@ -8,11 +8,12 @@
 static atomic_flag guard=ATOMIC_FLAG_INIT;static int toast_waiting;
 static int wait_open;static unsigned wait_number; // the answer wait, see mod_native_ui_begin
 static ModNativeUi registered;static int supported;static uint64_t epoch=1;
+static int screen_open; // the adapter has the details screen up; the lock guards it
 static void (*wake)(void);
 static void lock(void){while(atomic_flag_test_and_set_explicit(&guard,memory_order_acquire)){};}
 static void unlock(void){atomic_flag_clear_explicit(&guard,memory_order_release);}
 void mod_native_ui_set_wake(void (*callback)(void)){lock();wake=callback;unlock();}
-void mod_native_ui_reset(void){lock();toast_waiting=0;wait_open=0;registered=(ModNativeUi){0};supported=0;if(epoch!=UINT64_MAX)++epoch;unlock();}
+void mod_native_ui_reset(void){lock();toast_waiting=0;screen_open=0;wait_open=0;registered=(ModNativeUi){0};supported=0;if(epoch!=UINT64_MAX)++epoch;unlock();}
 void mod_native_ui_support(int yes){lock();supported=epoch==UINT64_MAX?-1:yes;unlock();}
 // The registry lock is held. The first request sets the owner; anything after it is "full".
 static const char *install(const ModNativeUi *r){
@@ -83,7 +84,9 @@ int mod_native_ui_addon_report_details(unsigned wait,const OnlineAddonDetails *d
     lock();int ok=takes_answer(wait);if(ok)settle_details(d);unlock();return ok;
 }
 int online_addon_report_details(unsigned wait,const OnlineAddonDetails *d){return mod_native_ui_addon_report_details(wait,d);}
-static int set_status(const char *status){lock();snprintf(details_now.status,sizeof details_now.status,"%s",status);details_now.version++;unlock();return 1;}
+void mod_native_ui_details_screen(int open){lock();screen_open=open!=0;unlock();}
+// 0 while no screen is open: during the wait the status would be wiped when the report settles, and after the screen closes nobody reads it.
+static int set_status(const char *status){lock();int ok=screen_open;if(ok){snprintf(details_now.status,sizeof details_now.status,"%s",status);details_now.version++;}unlock();return ok;}
 int mod_native_ui_details_status(const char *owner,const char *status){
     if(!message_text_short_valid(status,ONLINE_ADDON_STATUS_MAX))return 0;
     lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner)&&(registered.features&MOD_NATIVE_DETAILS);unlock();
