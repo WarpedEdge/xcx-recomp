@@ -34,12 +34,14 @@ import math
 import os
 import struct
 import sys
-import tempfile
 import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer.game_paths import xxh64  # noqa: E402  (the sts.arh path hash, already read by the installer's layout check)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from beard_manifest import (ANCHOR_HEAD, HEADS, MANIFEST_NAME, MAX_LOWER, MAX_STRIDE, MAX_UPPER, ManifestError, manifest_text,  # noqa: E402
+                            parse_manifest, styles_hash, write_manifest)
 
 
 # ---- game archive (sts.arh/sts.ard inside romfs.bin) ----------------------------------------------------------------------------------------------
@@ -95,6 +97,12 @@ class Archive:
 
 
 # ---- head model files -----------------------------------------------------------------------------------------------------------------------
+
+def require(ok, what):
+    """Stops with `what` when a game file is not laid out the way this tool reads it. (An assert statement would vanish under python -O.)"""
+    if not ok:
+        raise SystemExit('unexpected game file: ' + what)
+
 
 def u32(b, o):
     return struct.unpack_from('<I', b, o)[0]
@@ -411,7 +419,7 @@ def uv_transfer(src, mesh, dy=0.0):
     """A function (x, y, z) -> texture coordinate: the coordinate of the nearest point of the draw `mesh` of head `src` (its triangles' coordinates blended by
     where the nearest point lies), for a point shifted by dy in height. The points of another head's shape get the texture layout of a shape that sits where they do."""
     vb, ib = src.vbs[src.meshes[mesh][2]], src.ibs[src.meshes[mesh][3]]
-    assert vb['attrs'][2] == (5, 8)
+    require(vb['attrs'][2] == (5, 8), 'the vertices of the mesh to take texture coordinates from have no 2 float texture coordinate as their third attribute')
     idx = struct.unpack_from('<%dH' % ib['count'], src.vd, ib['off'])
     pos = {k: struct.unpack_from('<3f', src.vd, vb['off'] + k * vb['stride']) for k in set(idx)}
     uv = {k: struct.unpack_from('<2f', src.vd, vb['off'] + k * vb['stride'] + 16) for k in set(idx)}
@@ -671,13 +679,13 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         used = sorted(set(idx))
         local = {o: n for n, o in enumerate(used)}
         verts = bytearray()
+        require(vb['attrs'][0] == (0, 12) and vb['attrs'][1] == (3, 4), 'the vertices of a facial hair mesh do not start with a position and a weight index')
+        require(not P.get('uv_const') or vb['attrs'][2] == (5, 8), 'the vertices of a facial hair mesh have no 2 float texture coordinate as their third attribute')
         for k in used:
             v = bytearray(raw_verts[k])
-            assert vb['attrs'][0] == (0, 12) and vb['attrs'][1] == (3, 4)   # position, then the weight index
             put32(v, 12, weight(D, bone_map, slot, u32(v, 12)))
             struct.pack_into('<3f', v, 0, *wrapped[k])
             if P.get('uv_const'):
-                assert vb['attrs'][2] == (5, 8)
                 struct.pack_into('<2f', v, 16, *P['uv_const'](struct.unpack_from('<3f', raw_verts[k], 0)))
             verts += v
         aoff = place(b''.join(struct.pack('<HH', t, s) for t, s in vb['attrs']))
@@ -716,10 +724,10 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
     for at, data in writes:
         vd[at:at + len(data)] = data
     hdr_end = 0x30 + 24 * len(R.vbs) + 12 * len(R.ibs)
-    assert not any(vd[hdr_end:0x1000])
+    require(not any(vd[hdr_end:0x1000]), 'the vertex stream does not have free space after its header')
     vbo = align(hdr_end, 16)
     ibo = align(vbo + 24 * len(vb_desc), 16)
-    assert ibo + 12 * len(ib_desc) <= 0x1000
+    require(ibo + 12 * len(ib_desc) <= 0x1000, 'the buffer descriptions of the extended model do not fit in the vertex stream header')
     for i, t in enumerate(vb_desc):
         struct.pack_into('<6I', vd, vbo + 24 * i, *t)
     for i, t in enumerate(ib_desc):
@@ -747,7 +755,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         old += struct.pack('<16I', *raw)
     put32(w, R.model_at, alloc(bytes(old)) - m)
     put32(w, R.model_at + 4, len(old) // 64)
-    assert u32(w, m + 92) == len(R.ibs)   # the game sizes its per-index-buffer arrays by this word
+    require(u32(w, m + 92) == len(R.ibs), 'the model\'s index buffer count word does not match its index buffers')   # the game sizes its per-index-buffer arrays by this word
     put32(w, m + 92, len(ib_desc))
 
     # the textures of other heads that the added materials use: each donor's small Mibl goes to the end of the low-resolution region, and the texture
@@ -767,7 +775,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
             e = struct.unpack_from('<4I', blk, lt_p + off + 16 * i)
             lows.append([e[0], e[1], e[2], cstr(blk, lt_p + e[3])])
         low_start, low_size = entries[2][0], entries[2][1]
-        assert len(vd) == low_start + low_size, 'the low-resolution textures are not at the end of the stream'
+        require(len(vd) == low_start + low_size, 'the low-resolution textures are not at the end of the stream')
         for D, k in add_tex:
             dsb, dh = D.streaming, D.xbc_pos - 0x10
             dblk = bytes(D.w[dsb:dsb + dh])
@@ -776,7 +784,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
             name = cstr(dblk, d_lt + e[3])
             slot_start = e[2] + D.entries[2][0]
             data = D.vd[slot_start:slot_start + e[1]]
-            assert data[-4:] == b'LBIM', 'not a Mibl slot'
+            require(data[-4:] == b'LBIM', 'a texture slot of the donor is not a Mibl')
             lows.append([e[0], len(data), low_size, name])
             vd.extend(data)
             low_size += len(data)
@@ -835,8 +843,6 @@ DONORS_LOWER = ('fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc1
 # there.
 FULL_BEARD = 'fc181030'
 FULL_BEARD_TEXTURE = 'fc131002'
-# the heads of the male faces 0 to 6
-HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002', 'fc131003')
 BONE = {'U': 'JU_head', 'D': 'FC_jaw'}
 
 
@@ -945,7 +951,8 @@ def fit_manifest(name, wimdo_path, wismt_path):
             continue
         vb, ib = H.vbs[me[2]], H.ibs[me[3]]
         idx = sorted(set(struct.unpack_from('<%dH' % ib['count'], H.vd, ib['off'])))
-        assert vb['attrs'][0] == (0, 12) and vb['stride'] <= 48 and idx[-1] < vb['count']
+        if vb['attrs'][0] != (0, 12) or not 1 <= vb['stride'] <= MAX_STRIDE or idx[-1] >= vb['count']:
+            raise ValueError('%s %s: the vertices must start with a position, be 1 to %d bytes long and cover every index' % (name, ext, MAX_STRIDE))
         raw = lambda k: H.vd[vb['off'] + k * vb['stride']:vb['off'] + (k + 1) * vb['stride']].hex()
         runs, a = [], idx[0]
         for p, q in zip(idx, idx[1:] + [None]):
@@ -958,12 +965,7 @@ def fit_manifest(name, wimdo_path, wismt_path):
 
 # ---- the style counts, the environment and the manifest --------------------------------------------------------------------------------------------
 
-MAX_UPPER, MAX_LOWER = len(DONORS_UPPER), len(DONORS_LOWER)   # the most mustache and beard styles: the creator's grids, the saved picks and the fit values hold no more
 MAX_SUBDIVIDE = 3               # --subdivide cuts every triangle into 4**n: 3 already gives 64 per triangle
-MAX_STRIDE = 48                 # the longest vertex a style mesh may have, in bytes
-MANIFEST_NAME = 'facial-hair-styles.txt'
-MANIFEST_MAGIC = 'xcx-facial-hair-styles'
-MANIFEST_VERSION = 1            # a file without the version line is read as version 1
 
 
 def clamp_count(value, top, what):
@@ -1000,74 +1002,6 @@ def style_lists(upper, lower):
     return DONORS_UPPER[:clamp_count(upper, MAX_UPPER, '--upper')], DONORS_LOWER[:clamp_count(lower, MAX_LOWER, '--lower')]
 
 
-def manifest_text(upper, lower, mesh_lines):
-    """The text of facial-hair-styles.txt: the version line, the two counts, the "mesh" lines of fit_manifest, then one comment per style naming its donor head."""
-    upper, lower = tuple(upper)[:MAX_UPPER], tuple(lower)[:MAX_LOWER]
-    out = ['%s %d' % (MANIFEST_MAGIC, MANIFEST_VERSION), 'upper %d' % len(upper), 'lower %d' % len(lower)]
-    out += mesh_lines
-    for kind, names in (('upper', upper), ('lower', lower)):
-        out += ['# %s %d: %s' % (kind, n, d) for n, d in enumerate(names, 1)]
-    return '\n'.join(out) + '\n'
-
-
-class ManifestError(ValueError):
-    pass
-
-
-def parse_run(text):
-    """'7' or '3-17' as (first, last); ValueError for anything else."""
-    ends = text.split('-')
-    if len(ends) > 2:
-        raise ValueError(text)
-    return int(ends[0]), int(ends[-1])
-
-
-def parse_manifest(text):
-    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'meshes'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, and one dict per
-    "mesh" line (head, upper, n, offset, stride, first, last, vertices: the used vertex numbers as (first, last) runs). Blank lines, comments and lines
-    of another kind are skipped; a malformed count or mesh line, or a version line newer than this tool knows, raises ManifestError."""
-    out = dict(version=1, upper=0, lower=0, meshes=[])
-    for no, line in enumerate(text.splitlines(), 1):
-        f = line.split()
-        if not f or f[0].startswith('#'):
-            continue
-
-        def bad(why):
-            return ManifestError('line %d: %s' % (no, why))
-        if f[0] == MANIFEST_MAGIC:
-            if len(f) != 2 or not f[1].isdigit():
-                raise bad('the version line is "%s <number>"' % MANIFEST_MAGIC)
-            if int(f[1]) > MANIFEST_VERSION:
-                raise bad('format version %s is newer than this tool knows (%d)' % (f[1], MANIFEST_VERSION))
-            out['version'] = int(f[1])
-        elif f[0] in ('upper', 'lower'):
-            if len(f) != 2 or not f[1].lstrip('-').isdigit():
-                raise bad('"%s" takes one whole number' % f[0])
-            out[f[0]] = max(0, min(MAX_UPPER if f[0] == 'upper' else MAX_LOWER, int(f[1])))
-        elif f[0] == 'mesh':
-            if len(f) != 10:
-                raise bad('a mesh line has 9 fields after "mesh", this one has %d' % (len(f) - 1))
-            head, tag = f[1], f[2]
-            if head not in HEADS:
-                raise bad('%s is not one of the heads this tool writes' % head)
-            if tag[:1] not in ('U', 'D') or not tag[1:].isdigit() or not 1 <= int(tag[1:]) <= (MAX_UPPER if tag[0] == 'U' else MAX_LOWER):
-                raise bad('%s is not a style (U1 to U%d, D1 to D%d)' % (tag, MAX_UPPER, MAX_LOWER))
-            try:
-                offset, stride, first, last = (int(v) for v in f[3:7])
-                raw_first, raw_last = bytes.fromhex(f[7]), bytes.fromhex(f[8])
-                runs = [parse_run(r) for r in f[9].split(',')]
-            except ValueError:
-                raise bad('a number or hex string of the mesh line does not parse')
-            if not 1 <= stride <= MAX_STRIDE or offset < 0 or not 0 <= first <= last:
-                raise bad('offset %d, stride %d, vertices %d to %d are not a vertex range' % (offset, stride, first, last))
-            if len(raw_first) != stride or len(raw_last) != stride:
-                raise bad('the first and last vertex must be %d bytes each' % stride)
-            if runs[0][0] != first or runs[-1][1] != last or any(a > b for a, b in runs) or any(c[0] <= b[1] for b, c in zip(runs, runs[1:])):
-                raise bad('the used vertices must be ascending runs from %d to %d' % (first, last))
-            out['meshes'].append(dict(head=head, upper=tag[0] == 'U', n=int(tag[1:]), offset=offset, stride=stride, first=first, last=last, vertices=runs))
-    return out
-
-
 def check_mod(folder):
     """--check: what the manifest of a finished mod says, and whether its heads and styles are all there. Returns the exit code."""
     path = os.path.join(folder, MANIFEST_NAME)
@@ -1082,6 +1016,13 @@ def check_mod(folder):
         return 1
     heads = list(dict.fromkeys(x['head'] for x in m['meshes']))
     print('%s: format version %d, %d mustache styles, %d beard styles, %d meshes on %d heads' % (path, m['version'], m['upper'], m['lower'], len(m['meshes']), len(heads)))
+    ours = styles_hash(DONORS_UPPER[:m['upper']], DONORS_LOWER[:m['lower']])
+    if m['styles'] is None:
+        print('the manifest has no styles line, so its donor list is not known')
+    elif m['styles'] != ours:
+        print('styles %s: not the donor list of this tool (%s): style numbers may name other styles than a mod built by it would' % (m['styles'], ours))
+    else:
+        print('styles %s: the donor list of this tool' % ours)
     bad = 0
     for head in heads:
         for ext in ('wimdo', 'wismt'):
@@ -1120,20 +1061,23 @@ def finish_note(out):
             'The mod needs a build lifted with --avatar-hair-hook; without it the game ignores the heads (the runtime guard drops them).' % out)
 
 
+def other_heads(folder, heads):
+    """The heads of the mod folder that a run writing `heads` would leave as they are: the ones with a model file there that are not in the list."""
+    out = os.path.join(folder, 'romfs', 'chr', 'fc')
+    return [h for h in HEADS if h not in heads and any(os.path.exists(os.path.join(out, h + ext)) for ext in ('.wimdo', '.wismt'))]
+
+
 def write_mod(folder, heads, donors, upper, lower, cfg):
     """Writes the head files and then the manifest into the mod folder.
 
-    The runtime takes the manifest as the sign of a finished mod, so no run may leave one next to heads it did not describe: the old manifest
-    is removed before the first head is written, and the new one is written last, to a temporary file in the same folder that replaces it in one
-    step. A run that fails or is interrupted leaves heads and no manifest.
+    The runtime knows a facial hair mod by its manifest and reads the styles from it, so the folder has one at every moment and it never describes
+    heads that are not there. The first thing written is a manifest of a mod without styles (upper 0, lower 0), which replaces any old one before the
+    first head changes; the manifest of the finished mod replaces that one last. A run that fails or is interrupted leaves heads and the manifest
+    without styles: the game shows its own grids.
     """
-    manifest = os.path.join(folder, MANIFEST_NAME)
     out = os.path.join(folder, 'romfs', 'chr', 'fc')
     os.makedirs(out, exist_ok=True)
-    try:
-        os.remove(manifest)
-    except FileNotFoundError:
-        pass
+    write_manifest(folder, manifest_text((), (), []))
     for name in heads:
         wimdo, wismt, what = build_head(donors[name], donors, upper, lower, cfg)
         with open(os.path.join(out, name + '.wimdo'), 'wb') as f:
@@ -1142,15 +1086,7 @@ def write_mod(folder, heads, donors, upper, lower, cfg):
             f.write(wismt)
         print('%s: %s, %d + %d bytes' % (name, what, len(wimdo), len(wismt)))
     mesh_lines = [line for name in heads for line in fit_manifest(name, os.path.join(out, name + '.wimdo'), os.path.join(out, name + '.wismt'))]
-    fd, temp = tempfile.mkstemp(dir=folder, prefix=MANIFEST_NAME + '.', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(manifest_text(upper, lower, mesh_lines))
-        os.replace(temp, manifest)
-    except BaseException:
-        if os.path.exists(temp):
-            os.remove(temp)
-        raise
+    write_manifest(folder, manifest_text(upper, lower, mesh_lines))
 
 
 def main(argv=None):
@@ -1187,6 +1123,12 @@ def main(argv=None):
     unknown = [h for h in heads if h not in HEADS]
     if unknown or not heads:
         ap.error('--heads takes some of: %s (got %s)' % (', '.join(HEADS), args.heads or 'nothing'))
+    if ANCHOR_HEAD not in heads:
+        ap.error('--heads must include %s: the game finds the manifest beside chr/fc/%s.wimdo, so a mod without that head is not seen (got %s)' % (ANCHOR_HEAD, ANCHOR_HEAD, ','.join(heads)))
+    left = other_heads(args.out, heads)
+    if left:
+        ap.error('%s already holds %s, which this run would not write, and the new manifest would not describe them (the manifest lists the heads of one run). '
+                 'List all the heads of the mod in --heads, delete those files, or use another --out' % (args.out, ', '.join(left)))
     check_environment(cfg.smooth > 0)
     arc = Archive(args.romfs)
 
