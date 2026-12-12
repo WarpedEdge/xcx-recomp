@@ -72,8 +72,9 @@ static uint32_t probed = ~0u;   // romfs_mods_generation() when the manifest was
 #define MANIFEST_TAIL "/romfs/" MANIFEST_HEAD
 
 // The version line, the counts and the styles line ("styles <16 hex digits>", the first 8 bytes of the SHA-256 of the
-// donor head names; docs/facial-hair-mod.md, "The manifest"). Every other line (a mesh line of any length, a comment) is
-// skipped. 0, with the reason in *why, when the file can't be used.
+// donor head names; docs/facial-hair-mod.md, "The manifest"). The version line comes first, after blank lines and
+// comments at most; a file without it is refused. Every other line (a mesh line of any length, a comment) is skipped.
+// 0, with the reason in *why, when the file can't be used.
 static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, const char **why) {
     FILE *f = fopen(path, "r");
     if (!f) {
@@ -82,32 +83,48 @@ static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, cons
     }
     char line[80];
     long got[2] = {0, 0};
-    int ok = 1;
+    int ok = 1, versioned = 0;
     while (ok && fgets(line, sizeof line, f)) {
         size_t n = strlen(line);
-        if (n && line[n - 1] != '\n' && !feof(f)) {   // longer than any line read here
+        int whole = !n || line[n - 1] == '\n' || feof(f);
+        if (!whole) {   // longer than any line read here
             int ch;
             while ((ch = fgetc(f)) != EOF && ch != '\n') {}
-            continue;
         }
         char key[32], num[17], extra;
+        if (!versioned) {
+            size_t lead = strspn(line, " \t\r\n");
+            if (whole && (!line[lead] || line[lead] == '#')) continue;   // a blank line or a comment
+            if (!whole || sscanf(line, "%31s %11[0-9] %c", key, num, &extra) != 2 || strcmp(key, MANIFEST_MAGIC)) {
+                *why = "does not start with its version line";
+                ok = 0;
+            } else if (strtol(num, NULL, 10) != MANIFEST_VERSION) {
+                *why = "has a format version this build does not know";
+                ok = 0;
+            }
+            versioned = 1;
+            continue;
+        }
+        if (!whole) continue;
         if (sscanf(line, "styles %16[0-9a-f] %c", num, &extra) == 1 && strlen(num) == 16) {
             *hash = strtoull(num, NULL, 16);
             continue;
         }
         if (sscanf(line, "%31s %11[-0-9] %c", key, num, &extra) != 2) continue;
         long v = strtol(num, NULL, 10);
-        if (!strcmp(key, MANIFEST_MAGIC) && v != MANIFEST_VERSION) {
-            *why = "has a format version this build does not know";
-            ok = 0;
-        } else if (!strcmp(key, "upper")) {
+        if (!strcmp(key, "upper")) {
             got[0] = v;
         } else if (!strcmp(key, "lower")) {
             got[1] = v;
         }
     }
+    if (ok && ferror(f)) {
+        *why = "cannot be read";
+        ok = 0;
+    }
     fclose(f);
-    if (!ok) return 0;
+    if (ok && !versioned) *why = "does not start with its version line";
+    if (!ok || !versioned) return 0;
     for (int i = 0; i < 2; i++) {
         long v = got[i] < 0 ? 0 : got[i] > (long)max_style[i] ? (long)max_style[i] : got[i];
         if (v != got[i]) rt_log("avatar beard: %s: %s %ld is limited to %ld", path, i ? "lower" : "upper", got[i], v);
@@ -135,7 +152,7 @@ static void manifest_probe(void) {
     const char *why = NULL;
     if (romfs_mod_file(MANIFEST_HEAD, path, sizeof path)) {
         if (tail_is(path, MANIFEST_TAIL)) {
-            strcpy(path + strlen(path) - (sizeof MANIFEST_TAIL - 1), "/" MANIFEST_NAME);   // shorter than what it replaces
+            memcpy(path + strlen(path) - (sizeof MANIFEST_TAIL - 1), "/" MANIFEST_NAME, sizeof "/" MANIFEST_NAME);   // shorter than what it replaces
             uint64_t hash = 0;
             if (manifest_read(path, n_style, &hash, &why)) styles_hash = hash;
         } else {
@@ -375,7 +392,11 @@ static int preset_pending = 1;           // the base selection was up and no ava
                                          // that differs from the base's is the preset the player chose
 static uint64_t last_key;                // the key of the record loaded last
 static uint64_t styled_ctl;              // the model controller of the creator's avatar, noted by the update
-static __thread uint64_t cur_ctl;        // the controller whose facial-hair loop runs on this thread
+static __thread uint64_t cur_ctl;        // the controller whose facial-hair loop runs on this thread: set at each loop's
+                                         // entry and never cleared, since the loop's exit has no hook (that needs another
+                                         // verified site in recomp/avatar_beard.py). A facial-hair component set outside a
+                                         // loop on this thread counts as the last loop's controller's, which is styled as
+                                         // the creator's avatar only while the creator is up (creator_ui).
 
 static uint32_t face_of(uint64_t ui) { return LD32(ui + CREATOR_UI_FACE); }
 static uint32_t eff(int i) { return hov[i] >= 0 ? (uint32_t)hov[i] : st[i]; }   // what the avatar draws: the cursor's, else the pick
@@ -554,7 +575,7 @@ static uint32_t cat_kind(uint64_t ui) {   // the kind of the category under the 
     if (!w) return 0;
     uint64_t b = LD64(w + 0x498), e = LD64(w + 0x4a0);
     uint32_t idx = LD32(ui + UI_CATEGORY);
-    if (e <= b || (e - b) % 36 || (uint64_t)(idx + 1) * 36 > e - b) return 0;
+    if (e <= b || (e - b) % 36 || ((uint64_t)idx + 1) * 36 > e - b) return 0;   // idx + 1 in 64 bits: 0xffffffff is past the list
     return LD16(b + (uint64_t)idx * 36 + 0xa);
 }
 
@@ -617,7 +638,8 @@ void avatar_beard_tick(uint64_t ui) {
     if (eff(0) != shown[0] || eff(1) != shown[1]) {
         shown[0] = eff(0);
         shown[1] = eff(1);
-        if (styled_ctl) ST32(styled_ctl + CTL_DIRTY, LD32(styled_ctl + CTL_DIRTY) | 4);
+        // one atomic or: the game's own threads set and clear the controller's other dirty bits
+        if (styled_ctl) __atomic_fetch_or((uint32_t *)(uintptr_t)(styled_ctl + CTL_DIRTY), 4u, __ATOMIC_RELAXED);
         if (verbose()) rt_log("avatar beard: the avatar draws Mustache %u, Beard %u (picked %u, %u; cursor %d, %d)", shown[0], shown[1], st[0], st[1], hov[0], hov[1]);
     }
 }

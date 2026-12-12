@@ -274,7 +274,12 @@ static void check_main(void) {
     manifest(text);
     CHECK(count(7, 2) == 5 && count(8, 2) == 9, "4 and 8 styles: counts %u, %u", count(7, 2), count(8, 2));
     manifest("upper 3\nlower 6\n");
-    CHECK(count(7, 2) == 4 && count(8, 2) == 7, "no version line: counts %u, %u", count(7, 2), count(8, 2));
+    CHECK(count(7, 2) == 2 && count(8, 2) == 2, "no version line: counts %u, %u", count(7, 2), count(8, 2));
+    CHECK(strstr(logbuf, "does not start with its version line"), "no version line: not logged");
+    manifest("upper 3\nxcx-facial-hair-styles 1\nlower 6\n");
+    CHECK(count(7, 2) == 2 && count(8, 2) == 2, "the version line second: counts %u, %u", count(7, 2), count(8, 2));
+    manifest("\n# made by hand\n  \nxcx-facial-hair-styles 1\nupper 3\nlower 6\n");
+    CHECK(count(7, 2) == 4 && count(8, 2) == 7, "blank lines and a comment first: counts %u, %u", count(7, 2), count(8, 2));
     manifest("xcx-facial-hair-styles 1\nupper 9\nlower -3\n");
     CHECK(count(7, 2) == 5 && count(8, 2) == 1, "limits: counts %u, %u", count(7, 2), count(8, 2));
     CHECK(strstr(logbuf, "upper 9 is limited to 4") && strstr(logbuf, "lower -3 is limited to 0"), "limits: not logged");
@@ -405,13 +410,13 @@ static void check_main(void) {
     // the cursor: the grid opens on the worn item, then the item under it is what the avatar draws
     set_category(2, 1);
     set_grid(5, 1);
-    put32(ctl + 0x2c0, 0);
+    put32(ctl + 0x2c0, 0x10);   // another dirty bit of the game's
     tick();
     CHECK(get32(grid + 0xc) == 3, "the grid opened on item %u, not the worn 3", get32(grid + 0xc));
     for (int i = 0; i < 4; i++) tick();
     put32(grid + 0xc, 4);
     tick();
-    CHECK(get32(ctl + 0x2c0) & 4, "the cursor's move did not run the facial-hair loop again");
+    CHECK(get32(ctl + 0x2c0) == 0x14, "the cursor's move: dirty word %#x, not 0x14", get32(ctl + 0x2c0));
     set_comp(ctl, C_U4, 0.0f);
     CHECK(comp(C_U4) == 1.0f && comp(C_U3) == 0.0f, "cursor on 4: higeU4 %g, higeU3 %g", comp(C_U4), comp(C_U3));
     CHECK(mustache_word() == 3, "cursor on 4: the pick changed to %u", mustache_word());
@@ -428,6 +433,13 @@ static void check_main(void) {
     tick();
     set_comp(ctl, C_D1, 0.0f);
     CHECK(comp(C_D8) == 0.0f && comp(C_U3) == 1.0f, "Beard cursor 7: a style that has no component was drawn");
+    set_category(3, 0);
+    tick();
+
+    // a category cursor past every category (idx + 1 wraps in 32 bits): no category, nothing read past the list
+    set_category(0xffffffffu, 1);
+    tick();
+    CHECK(mustache_word() == 3, "category cursor 0xffffffff: Mustache word %u", mustache_word());
     set_category(3, 0);
     tick();
 

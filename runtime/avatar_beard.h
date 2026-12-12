@@ -25,8 +25,8 @@ int avatar_beard_hige(Cpu *c);
 void avatar_beard_tick(uint64_t ui);
 
 // The Mustache (kind 7) and Beard (kind 8) grids' item loop (main+0x76dd90, UI object ui): the number of items the grid
-// gets (real is the game's own count), and the id of item index of either grid when the game's id vector (begin and end
-// at vec and vec + 8) has none for it.
+// has (real: the game's own count), and the id of item index of either grid when the game's id vector (begin and end at
+// vec and vec + 8) has none for it.
 uint32_t avatar_beard_count(uint64_t ui, int kind, uint32_t real);
 uint32_t avatar_beard_item(uint64_t ui, uint32_t index, uint32_t cur, uint64_t vec);
 // The player picked item index of the Mustache (upper = 1) or the Beard grid (main+0x778b90).
