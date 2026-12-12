@@ -49,6 +49,7 @@ TESTS = [
     (['tests/cheats_clash_test.py', '-v'], BOTH, [], "tools/cheats.py's pairs of cheats that cannot act together"),
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
     (['tests/cheats_pace_test.py', '-v'], BOTH, [], "tools/cheats.py's frame-rate step for caves that add a constant each run"),
+    (['tests/build_game_quoting_test.py', '-v'], LINUX, [], "tools/build_game.py's arguments through Ninja and /bin/sh"),
     # By module name: tests/release has no __init__.py, so unittest discover refuses it as a start directory.
     (['-m', 'unittest', '-v', 'tests.release.test_mod_packaging'], BOTH, [],
      'the mod packaging of the release and the installer steps that use it'),
@@ -56,6 +57,7 @@ TESTS = [
     (['tests/flags_check.py'], BOTH, [], "runtime/cpu.h's flag helpers"),
     (['tests/save_pages_check.py'], BOTH, [], 'the save slot pages: path mapping, names, pad hook'),
     (['tests/save_pages_hook_test.py', '-v'], BOTH, [], "recomp/save_pages.py's hook text"),
+    (['tests/avatar_hair_check.py'], BOTH, [], "the creator's same-gender hairstyle hooks on a made-up UI object"),
     (['tests/diff/atomic.py'], BOTH, [], 'exclusive load/store and atomics against Unicorn'),
     (['tests/diff/simd.py'], BOTH, [], 'the FP/SIMD encoding space against Unicorn'),
     (['tools/prepare_lua.py'], BOTH, [], 'deps/lua against its pins, and the patched copy'),
@@ -71,6 +73,8 @@ TESTS = [
     (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
     (['tests/session_answers_test.py', '-v'], BOTH, [], "the answer table for the game's online checks"),
     (['tests/party_slots_test.py', '-v'], BOTH, [], 'party entries held by a co-op add-on'),
+    (['tests/coop_wire_test.py', '-v'], BOTH, [], "the co-op datagram's header, and splitting and joining messages"),
+    (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),

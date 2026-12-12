@@ -15,6 +15,7 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 
+import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
 import battle_music  # noqa: E402
 import hook_checks  # noqa: E402
@@ -100,6 +101,12 @@ class HookSites(unittest.TestCase):
         other.nso.build_id = '0' * 40
         self.assertFalse(hooks.verified(other))
         self.assertFalse(hooks.verified(FakeModule(hooks, name='subsdk0')))
+
+    def test_avatar_hair(self):
+        self.check(avatar_hair)
+        self.mismatch(avatar_hair)
+        self.refuses(avatar_hair, avatar_hair.HOOKS)
+        self.assertIn(f'{avatar_hair.AVT_READER:#x}', hook_checks.refusal({avatar_hair.AVT_READER}))
 
     def test_battle_results(self):
         self.check(battle_results)
