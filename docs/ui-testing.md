@@ -2,7 +2,7 @@
 
 A change to a game screen can be checked without touching the controller. Replay presses with `XCX_INPUT_SCRIPT`, save pictures of the window with `XCX_SHOTS`, and look at them.
 
-The save slot pages ([save-slots.md](save-slots.md)) were checked this way on Linux: page changes, the page name, the text entry and the controller icon styles. Nothing was run on Windows. [ui-widgets.md](ui-widgets.md) is the reference for what a hook can change on a screen.
+The save slot pages ([save-slots.md](save-slots.md)) were checked this way on Linux: page changes, the page name, the text entry and the controller icon styles. The page changes, the save and load of a slot on a later page, and Continue were also run on Windows, on copies of a profile's saves. [ui-widgets.md](ui-widgets.md) is the reference for what a hook can change on a screen.
 
 Use a disposable profile (a copy of saves in a folder of its own, passed with `--profile`), never the real one, and run one instance at a time: a second game on the machine slows the first and moves the scripted timing.
 

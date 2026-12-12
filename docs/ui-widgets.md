@@ -2,7 +2,7 @@
 
 Reference for finding and changing text on a game screen from the hooks in `recomp/*.py` and the runtime code they call. It also covers menu sounds, the buttons a screen reports and the host's text entry. All offsets are `main` offsets (from `main+0x0`) in the 2.0.0 build. They were found while adding [save slot pages](save-slots.md). [ui-testing.md](ui-testing.md) shows how to drive the game and look at the result.
 
-Status: everything here was checked on Linux with scripted input and screenshots. Nothing was run on Windows. A topic this page does not cover gets its own section here, or its own doc if it is a separate feature.
+Status: everything here was checked on Linux with scripted input and screenshots. The save slot pages built on it were also run on Windows. A topic this page does not cover gets its own section here, or its own doc if it is a separate feature.
 
 ## Hook rules
 
@@ -78,7 +78,7 @@ Call it from an entry hook. `save_pages.c` notes the request in the pad hook and
 
 A screen's update receives a mask of the buttons pressed this frame. On the Save and Load screen the bits are Y `0x01`, L `0x10`, R `0x20`, ZL `0x40`, ZR `0x80` and Minus `0x200`. They do not follow the Switch's own order.
 
-The bits were found by scripting one press per button and logging the mask with a temporary line in the hook ([ui-testing.md](ui-testing.md)). Another screen may report different bits, so check each one the same way.
+The cursor movement reads that mask in W8, but the confirm, cancel and Minus tests (bits `0x04`, `0x02` and `0x200`, at `main+0x666294`) read W20, the buttons the pad layer reported before they were merged. A hook that hides a press from the screen has to change both registers. The bits were found by scripting one press per button and logging the mask with a temporary line in the hook ([ui-testing.md](ui-testing.md)). Another screen may report different bits, so check each one the same way.
 
 A press that opens a text entry is reported again on the frame the entry closes. `rename_cooldown` in `save_pages.c` ignores Y for 30 hook calls after an entry.
 

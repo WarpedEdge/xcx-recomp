@@ -2,7 +2,7 @@
 
 The game's Save and Load screens show the auto save and three manual slots. Pages give the player 30 manual slots (10 pages of 3) on those same screens, without changing their layout.
 
-Status: checked on Linux with scripted input and screenshots ([ui-testing.md](ui-testing.md)). Not run on Windows.
+Status: checked on Linux with scripted input and screenshots ([ui-testing.md](ui-testing.md)), and on Windows with copies of a profile's saves.
 
 ## What the player sees
 
@@ -37,12 +37,12 @@ The generator emits the hooks for the 2.0.0 `main` only. It checks the build ID,
 
 | Site (main offset) | Hook | Use |
 | --- | --- | --- |
-| `0x6661c0` | `rt_save_pages_pad` | Reads the buttons pressed this frame. L and R change the page, Y renames it. Its result replaces the mask the game's cursor tests read: 0 on a frame where the page changed or the name entry opened, so a press that came with it (A) cannot confirm a row. While a save is written (`fs_save_busy`) L, R and Y are taken out, so the page cannot change between a slot's file and its thumbnail. |
+| `0x6661c0` | `rt_save_pages_pad` | Reads the buttons pressed this frame. L and R change the page, Y renames it. Its result replaces the mask in W8 (cursor movement), and W20 (the confirm, cancel and Minus tests) is cut down to it: 0 on a frame where the page changed or the name entry opened, so a press that came with it (A) cannot confirm a row. While a save is written (`fs_save_busy`) L, R and Y are taken out, so the page cannot change between a slot's file and its thumbnail. |
 | `0x6665c0` (entry) | `rt_save_pages_rows` | Writes the slot numbers on the rows and the page in the title. |
 | `0x6660a0` (entry) | `rt_save_pages_update` | Plays the page change sound the frame after the pad hook asked for it. |
 | `0x6654a0` (entry) | `rt_save_pages_open` | A screen was built. Looks for its title next. |
 | `0x916d44` (entry) | `rt_save_pages_text` | Takes the title widget and the empty-row text when the game sets them. |
-| `0x928620` (entry) | `rt_save_pages_request` | Remembers whether the screen asked for is Save (mode 1) or Load (mode 0). The Load screen's title then reads "Load", as the Save screen's reads "Save". |
+| `0x928620` (entry) | `rt_save_pages_request` | Remembers whether the screen asked for is Save (mode 1) or Load (mode 0). In English the Load screen's title, "Load Game", then reads "Load", as the Save screen's reads "Save". |
 | `0x55f548` (entry) | `rt_save_pages_label_entry` | Keeps the frame layout's handle from the label setter the title goes through. |
 | `0x31dabc` (before the call) | `rt_save_pages_continue` | The game checks its save slots once at start, in `main+0x31d8d0`, with a call to `main+0x3417b8`. Continue on the title uses that check. The hook moves the page to the newest save's page first. The Save and Load screens put the page back to the last one when they open (`rt_save_pages_open`). |
 
@@ -52,7 +52,7 @@ The title and the labels are set with the game's own text functions (`rt_call`),
 
 The page name is drawn in `rect_TextTitle03`, a text pane of the screen frame that these screens leave empty. `rect_TextTitle02` holds the blank spaces that centre the name in the box right of the slash. `title_label` and `name_spacer` in `runtime/save_pages.c` set both.
 
-The pane has the layout's smaller sub-title style, so `title_label` gives it the title widget's style selector before it sets the name (`match_title_style`). The name is then drawn in the title's typeface and size. Its colour is set with a colour tag, lightblue3, the nearest of the game's colours to the title's. [ui-widgets.md](ui-widgets.md) describes the panes, the selector and the colour tag. The title text is the game's own, apart from the page label and the Load screen, whose title reads "Load" (the game's "Load Game" is longer).
+The pane has the layout's smaller sub-title style, so `title_label` gives it the title widget's style selector before it sets the name (`match_title_style`). The name is then drawn in the title's typeface and size. Its colour is set with a colour tag, lightblue3, the nearest of the game's colours to the title's. [ui-widgets.md](ui-widgets.md) describes the panes, the selector and the colour tag. The title text is the game's own, apart from the page label and the English Load screen, whose "Load Game" reads "Load" because it is longer. Another language keeps its own title.
 
 ## Limits
 
@@ -63,7 +63,7 @@ The pane has the layout's smaller sub-title style, so `title_label` gives it the
 
 ## Checks
 
-- `tests/save_pages_check.py` runs the page range, the name mapping, the label, the page names (cleaning, limit, file format), the last page and the newest save's page. It needs no game files.
+- `tests/save_pages_check.py` runs the page range, the name mapping, the label, the page names (cleaning, limit, file format), the last page, the newest save's page, the pad hook's results and the reading of `save-pages.txt`. `tests/save_pages_hook_test.py` checks the C that `recomp/save_pages.py` emits at the pad site. Neither needs game files, and CI runs both.
 - `python3 recomp/gen.py` stops with a message when an instruction word at a site differs.
 - By hand, with a profile that has saves:
   1. Open Load Game on the title screen.

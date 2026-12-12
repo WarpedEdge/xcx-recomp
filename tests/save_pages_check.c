@@ -15,6 +15,8 @@ void rt_log(const char *fmt, ...) { (void)fmt; }
 // The name entry and the profile file are not reached by the checks below, except the file's text through these.
 static char file_text[2048];
 int fs_host_profile_file(const char *name, char *out, size_t cap) { return snprintf(out, cap, "/profile/%s", name) < (int)cap; }
+static int file_exists;   // plat_file_exists answers this; plat_file_read never gives a file
+int plat_file_exists(const char *path) { (void)path; return file_exists; }
 uint8_t *plat_file_read(const char *path, uint64_t *size) { (void)path, (void)size; return NULL; }
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     (void)path;
@@ -155,7 +157,7 @@ int main(void) {
 
     // the pad hook: a press that comes with a page change must not reach the game's cursor tests
     {
-        enum { A = 0x1000 };   // any other button
+        enum { A = 0x4 };   // the game's confirm bit (main+0x666294 tests W20 for bits 2, 1 and 9)
         uint8_t *scene = calloc(1, SCENE_LOADING + 64);
         save_pages_set(0);
         uint32_t r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_R);
@@ -178,6 +180,20 @@ int main(void) {
         free(scene);
         save_pages_set(0);
         save_pages_remember();
+    }
+
+    // a file that exists but cannot be read is not taken as read, and nothing is written until it has been
+    {
+        file_exists = 1;
+        names_loaded = 0;
+        file_text[0] = 0;
+        save_pages_set_name(1, "Kept");
+        names_save();
+        CHECK(!names_loaded && !file_text[0], "an unreadable file is not written over: loaded %d text '%s'", names_loaded, file_text);
+        file_exists = 0;
+        names_save();
+        CHECK(names_loaded && strstr(file_text, "Kept"), "a missing file counts as read, and then the names are written: '%s'", file_text);
+        save_pages_set_name(1, "");
     }
 
     // centring: a wider name needs fewer blanks before it, and none goes out of range

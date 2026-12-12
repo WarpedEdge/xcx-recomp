@@ -114,9 +114,12 @@ static void names_load(void) {
     if (names_loaded) return;
     char path[1200];
     if (!fs_host_profile_file(NAMES_FILE, path, sizeof path)) return;   // storage not up yet: try again later
-    names_loaded = 1;
     uint64_t size;
-    uint8_t *data = plat_file_read(path, &size);
+    uint8_t *data = plat_file_exists(path) ? plat_file_read(path, &size) : NULL;
+    // A file that exists but cannot be read now (another program has it locked) is tried again later; the names are
+    // not written before it has been read, so they are not lost. Only a file that does not exist counts as read.
+    if (!data && plat_file_exists(path)) return;
+    names_loaded = 1;
     if (!data) return;
     save_pages_names_parse((const char *)data);
     free(data);
@@ -394,9 +397,10 @@ static void title_label(Cpu *c) {
     char page[24], name[SAVE_PAGE_NAME_MAX * 4 + 1], label[160];
     save_pages_label(page, sizeof page);
     save_pages_name(save_pages_current(), name, sizeof name);
-    // The Load screen's title is the game's "Load Game", longer than the Save screen's "Save", so it shows "Load". Like
-    // "Page", that word is English in every language.
-    snprintf(label, sizeof label, "%s   [ST:icon p1=l] %s [ST:icon p1=r]", load_screen ? "Load" : title.text, page);
+    // The English Load screen's title, "Load Game", is longer than the Save screen's "Save", so it shows "Load". Another
+    // language keeps the game's own title, translated.
+    const char *shown = load_screen && !strcmp(title.text, "Load Game") ? "Load" : title.text;
+    snprintf(label, sizeof label, "%s   [ST:icon p1=l] %s [ST:icon p1=r]", shown, page);
     title.busy = 1;
     rt_call(c, MAIN + F_SET_TEXT, 2, title.widget, (uint64_t)(uintptr_t)label);
     for (int k = 0; k < 2 && frame_handle[0]; k++) {

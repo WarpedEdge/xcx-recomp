@@ -3,8 +3,10 @@
 The screen's update function (main+0x6660a0) reads the buttons that went down this frame from the game's pad layer and
 merges them into one mask (main+0x6661bc). Its next instruction (main+0x6661c0) starts the cursor tests, so a call
 there sees the mask in W8 and the screen object in X19, on the path that only runs while the screen is idle: its
-rows are loaded and no message is open. The call's result replaces the mask, which lets the hook hide a press from the
-cursor tests. Every word below is checked against the pinned main.
+rows are loaded and no message is open. The call's result replaces the mask in W8, which the cursor movement reads. The
+confirm, cancel and Minus tests (main+0x666294) read W20 instead, the buttons the pad layer reported before the merge, so
+W20 is cut down to the new mask as well: a press the hook hides is hidden from both. Every word below is checked against
+the pinned main.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -37,7 +39,9 @@ def verified(mod):
 def site(mod, address):
     """C emitted before the instruction at address; reads registers through c->x like the other hooks."""
     if address - mod.base == PAD_SITE:
-        return 'c->x[8] = rt_save_pages_pad(c->x[19], (uint32_t)c->x[8]);'
+        # Written out rather than with &=, because recomp/regs.py only recognizes a plain assignment.
+        return ('c->x[8] = rt_save_pages_pad(c->x[19], (uint32_t)c->x[8]); '
+                'c->x[20] = (uint32_t)c->x[20] & (uint32_t)c->x[8];')
     if address - mod.base in SCAN_SITES:
         return 'rt_save_pages_continue();'
     return ''
