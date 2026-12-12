@@ -105,11 +105,11 @@ static int confirm_option_fake(unsigned state){ST8((uint64_t)view_page+0x94,stat
 #define B 0x7000000000ull
 // Every squad screen hook declines at its own call site, and nothing reads the pad or the dialog.
 static int nothing_answers(void){
- uint64_t r;unsigned reads=pad_reads,polls=answer_polls;
+ uint64_t r;unsigned reads=pad_reads,polls=answer_polls,on=busy_ons,off=busy_offs;
  int ok=!hook(1,B+0x78b8e4,0,0,&r)&&!hook(1,B+0x6afef4+4,0,0,&r)&&!online_input(2,B+0x7174a4,&r)&&!hook(2,B+0x78bab4,0,0,&r)&&!hook(3,B+0x71632c,0,0,&r);
  ok=ok&&!input(2,4,B+0x716338)&&!input(0,4,B+0x716338)&&!input(1,4,B+0x716338)&&pad_reads==reads;input(0,0,B+0x716338);
  ST8((uint64_t)view_page+0x94,0xb);dialog_answer=1;ok=ok&&!state_hook(B+0x71631c)&&view_state()==0xb&&answer_polls==polls;ST8((uint64_t)view_page+0x94,0);
- return ok;}
+ return ok&&busy_ons==on&&busy_offs==off;} // and the game's busy window is neither opened nor closed
 int main(void){
  uint64_t r;(void)animated_component;
  rt_native_ui_read64=fake_guest_word; // the dialog holder word lives at a guest address the fixture does not have
@@ -123,6 +123,8 @@ int main(void){
  // so simulated online owns connect and quick). Every squad screen hook declines and nothing reads the pad.
  mode_now=ONLINE_OFF;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);route_table[OPT_CONNECT]=OWN_GAME;assert(nothing_answers());
  mode_now=ONLINE_SIMULATED;set_routes(OWN_SIM,OWN_GAME,OWN_GAME,OWN_GAME);route_table[OPT_CONNECT]=OWN_SIM;assert(nothing_answers());
+ // Co-op with no add-on registered runs as Simulated: the same.
+ mode_now=ONLINE_COOP;addon_test_override=NULL;route_table[OPT_CONNECT]=OWN_SIM;set_routes(OWN_SIM,OWN_GAME,OWN_GAME,OWN_GAME);assert(nothing_answers());
  // An add-on is registered but owns no card (Co-op where it serves other options only): the squad screen stays the game's, the connect entry opens.
  mode_now=ONLINE_COOP;addon_test_override=&fake_addon;route_table[OPT_CONNECT]=OWN_GAME;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);assert(nothing_answers());
  assert(hook(0,B+0x8383e8,0x2280,0,&r)&&r==1);
@@ -193,6 +195,45 @@ int main(void){
   assert(confirm_option_fake(0xb)&&mod_native_ui_result()==MOD_NATIVE_FAILED&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0);
   assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_FAILED&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
   fake_self=-1;fake_ret[2]=2;
+  // The game's busy window: on from the Confirm while the answer is pending, off when the wait ends by any road. The fixture counts each open
+  // and close (and checks in rt_call that they alternate) and records the holder the accessor is handed.
+  {
+   unsigned on=busy_ons,off=busy_offs;fake_ret[2]=fake_ret[3]=2;
+   // Pending create: open at once, once; still open on later frames; the report alone does not close it, the state hook that reads it does, first.
+   assert(confirm_option_fake(0xb)&&busy_ons==on+1&&busy_offs==off&&busy_holder==0x1234);
+   for(unsigned i=0;i<3;++i)assert(state_hook(B+0x71631c)&&view_state()==0xc&&busy_ons==on+1&&busy_offs==off);
+   assert(online_addon_report(OPEN_WAIT,ONLINE_ADDON_OK,NULL)&&busy_offs==off);
+   assert(state_hook(B+0x71631c)&&view_state()==0&&busy_ons==on+1&&busy_offs==off+1);
+   // Join, answered with a failure: closed before the game's failure window is raised.
+   assert(confirm_option_fake(0xe)&&busy_ons==on+2&&busy_offs==off+1);
+   assert(online_addon_report(OPEN_WAIT,ONLINE_ADDON_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&busy_offs==off+2);ST8((uint64_t)view_page+0x94,0);
+   // No answer: open for the full 20 seconds, closed at the timeout.
+   assert(confirm_option_fake(0xb)&&busy_ons==on+3);
+   fake_now+=20000000000ull-1;assert(state_hook(B+0x71631c)&&view_state()==0xc&&busy_offs==off+2);
+   fake_now+=1;assert(state_hook(B+0x71631c)&&view_state()==0x17&&busy_offs==off+3);ST8((uint64_t)view_page+0x94,0);
+   // Answers known at once open nothing: a refusing handler, a handler that is done, one whose own report was refused (it failed first).
+   fake_ret[2]=0;assert(confirm_option_fake(0xb)&&busy_ons==on+3&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
+   fake_ret[3]=1;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0);
+   fake_self=ONLINE_ADDON_FAILED;fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);fake_self=-1;
+   assert(busy_ons==on+3&&busy_offs==off+3);
+   // The screen is left during the wait: the idle hook (the view is idle again) and the state hook in another state both close it, and the
+   // wait is forgotten. Another caller of the same functions closes nothing, and a state hook in the wait's own state does not.
+   fake_ret[2]=2;assert(confirm_option_fake(0xb)&&busy_ons==on+4);
+   assert(!hook(3,B+0x999,0,0,&r)&&!state_hook(B+0x999)&&busy_offs==off+3&&state_hook(B+0x71631c)&&busy_offs==off+3);
+   ST8((uint64_t)view_page+0x94,0);assert(hook(3,B+0x71632c,0,0,&r)&&r==1&&busy_offs==off+4);
+   ST8((uint64_t)view_page+0x94,0xc);assert(!state_hook(B+0x71631c)); // the forgotten wait: the original state runs
+   ST8((uint64_t)view_page+0x94,0);
+   assert(confirm_option_fake(0xb)&&busy_ons==on+5);ST8((uint64_t)view_page+0x94,0x11);assert(!state_hook(B+0x71631c)&&busy_offs==off+5&&view_state()==0x11);
+   ST8((uint64_t)view_page+0x94,0);assert(hook(3,B+0x71632c,0,0,&r)&&busy_ons==on+5&&busy_offs==off+5); // idle with nothing open: nothing to close
+   // A late report of a wait that timed out neither opens nor closes anything; the retry's own number settles the retry.
+   assert(confirm_option_fake(0xb)&&busy_ons==on+6);unsigned old=OPEN_WAIT;
+   fake_now+=20000000000ull;assert(state_hook(B+0x71631c)&&view_state()==0x17&&busy_offs==off+6);ST8((uint64_t)view_page+0x94,0);
+   assert(confirm_option_fake(0xb)&&busy_ons==on+7&&OPEN_WAIT!=old);
+   assert(!online_addon_report(old,ONLINE_ADDON_OK,NULL)&&!online_addon_report(old,ONLINE_ADDON_FAILED,"Late.")&&state_hook(B+0x71631c)&&view_state()==0xc&&busy_ons==on+7&&busy_offs==off+6);
+   unsigned open=OPEN_WAIT;assert(online_addon_report(open,ONLINE_ADDON_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0&&busy_offs==off+7);
+   assert(!online_addon_report(open,ONLINE_ADDON_FAILED,NULL)&&!online_addon_report(old,ONLINE_ADDON_OK,NULL)&&!state_hook(B+0x71631c)&&busy_ons==on+7&&busy_offs==off+7);
+   fake_ret[2]=fake_ret[3]=2;
+  }
   fake_ret[1]=fake_ret[2]=fake_ret[3]=-1;
  }
  // From here the fixture stands in for host.online.register_addon: the add-on's handlers hand the cards to a Lua mod's actions.
@@ -411,5 +452,6 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  // A native intent from a stopped host or an unknown action is refused.
  mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0)&&!mod_ui_native_intent_submit("beta","host",0));
  mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0));
+ assert(busy_ons==busy_offs); // every busy window a case opened was closed again
  puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal");
 }
