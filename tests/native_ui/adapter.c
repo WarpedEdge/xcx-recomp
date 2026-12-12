@@ -6,6 +6,7 @@
 #include "mod_settings.h"
 #include "platform/platform.h"
 #include "swkbd.h"
+#include "ui_text.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -82,7 +83,11 @@ static void (*entry_fn)(void *);static void *entry_arg;static unsigned spawns,bl
 static int entry_confirmed,entry_max,entry_min,entry_game_presents;static const char *entry_text;
 int plat_thread_spawn(PlatThreadFn fn,void *arg,const char *name,size_t stack){(void)name;(void)stack;if(entry_fn)return 0;entry_fn=fn;entry_arg=arg;spawns++;return 1;}
 void input_block(int on){if(on)blocks_on++;else blocks_off++;}
-int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
+// The prompt is the menu language's text for UI_NATIVE_JOIN_CODE_PROMPT: the fixture's menu language answers a non-ASCII text, to see it cross as UTF-16.
+static const char *menu_prompt="Join \xc3\xa9\xe5\x8a\xa0";static uint16_t entry_prompt[0x101];
+const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";}
+size_t swkbd_utf8_to_utf16(const char *s,uint16_t *out,size_t cap){size_t k=0;for(const unsigned char *p=(const unsigned char *)s;*p&&k<cap;){if(*p<0x80){out[k++]=*p++;}else if(*p<0xe0){out[k++]=(uint16_t)(((p[0]&0x1f)<<6)|(p[1]&0x3f));p+=2;}else{out[k++]=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));p+=3;}}return k;}
+int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){memcpy(entry_prompt,req->prompt,sizeof entry_prompt);entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
@@ -151,6 +156,7 @@ static void entry_cases(void){
  assert(open_entry()&&spawns==before+1&&entry_fn&&poll_state()&&poll_state()&&view_state()==0x12&&fake_calls[3]==calls);
  // The answer is read once the thread has finished; the typed text goes to join. The request asks for 1 to 64 characters, and input was blocked and given back.
  assert(player_answers(1,"ab-12")&&entry_max==ONLINE_ADDON_PASSCODE_MAX&&entry_min==1&&blocks_on==blocks_off);
+ assert(entry_prompt[0]=='J'&&entry_prompt[5]==0xe9&&entry_prompt[6]==0x52a0&&entry_prompt[7]==0); // the menu text, as UTF-16 and ended
  assert(entry_game_presents==1); // the game keeps presenting beside this entry: the front end must not repeat frames of its own
  assert(poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1&&!strcmp(fake_text,"ab-12")&&finish_join());
  // The longest passcode goes through; one character more is over the cap and ends as not found without asking the add-on.

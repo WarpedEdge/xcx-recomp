@@ -7,6 +7,7 @@
 #include "input.h"
 #include "platform/platform.h"
 #include "swkbd.h"
+#include "ui_text.h"
 #define MESSAGE_TEXT_STORAGE // test builds keep the one copy of the message row table here (runtime/message_text.h)
 #include "message_text.h"
 #include "mod_native_ui.h"
@@ -501,13 +502,12 @@ static void busy_abandon(Cpu *c) {
 // answer nobody polled (the screen went away meanwhile) is dropped when the next one opens.
 enum { ENTRY_IDLE, ENTRY_OPEN, ENTRY_DONE };
 enum { ENTRY_THREAD_STACK = 1 << 20 };
-static const char ENTRY_PROMPT[] = "Join code";
 static struct { atomic_int phase; int confirmed; size_t units; uint16_t text[ONLINE_ADDON_PASSCODE_MAX + 1]; } entry; // one unit over the cap shows an answer over it
 static void entry_main(void *arg) {
     (void)arg;
     static SwkbdRequest request; // one entry at a time: the phase stays OPEN until this returns
     memset(&request, 0, sizeof request);
-    for (size_t i = 0; ENTRY_PROMPT[i]; i++) request.prompt[i] = (uint8_t)ENTRY_PROMPT[i];
+    swkbd_utf8_to_utf16(menu_text(UI_NATIVE_JOIN_CODE_PROMPT), request.prompt, sizeof request.prompt / sizeof request.prompt[0] - 1); // the menu's language: English, Russian or Simplified Chinese
     request.max_len = ONLINE_ADDON_PASSCODE_MAX;
     request.min_len = 1;
     request.game_presents = 1; // the squad screen keeps running behind the entry, and the overlay draws it in the game's own presents
