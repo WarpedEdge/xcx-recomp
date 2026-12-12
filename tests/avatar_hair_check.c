@@ -10,7 +10,8 @@
 
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
-void rt_log(const char *fmt, ...) { (void)fmt; }
+static int logs;
+void rt_log(const char *fmt, ...) { (void)fmt; logs++; }
 // runtime/creator_ui.c hands each update to runtime/avatar_beard.c too (tests/avatar_beard_check.c covers it).
 void avatar_beard_tick(uint64_t ui) { (void)ui; }
 
@@ -107,6 +108,17 @@ int main(void) {
     CHECK(setcursor(grid, 0) == 0, "creator gone: the scroll flag changed");
     creator_ui_seen(0);
     CHECK(creator_ui() == 0, "a null UI made the creator live");
+
+    // up, then down, then asked again: the object was dropped, so even a clock back inside the window reads nothing,
+    // and a creator opened again at the same address is noted as a new one
+    ticks -= 1;
+    CHECK(creator_ui() == 0, "the closed creator's UI object was kept");
+    CHECK(avt(56) == -1, "closed creator: row 56 answered");
+    CHECK(setcursor(grid, 0) == 0, "closed creator: the scroll flag changed");
+    int logged = logs;
+    creator_ui_seen((uint64_t)(uintptr_t)ui);
+    CHECK(creator_ui() == (uint64_t)(uintptr_t)ui, "the reopened creator is not up");
+    CHECK(logs == logged + 1, "the reopened creator's UI object was not logged as new");
 
     printf("%s: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;

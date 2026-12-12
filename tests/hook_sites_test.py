@@ -22,6 +22,7 @@ import battle_music  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
 import session_test  # noqa: E402
@@ -150,6 +151,7 @@ class HookSites(unittest.TestCase):
         for off in (regions.SITE, regions.SEG_INIT, sorted(regions.SLOT_SITES)[0], sorted(regions.LOOP_SKIPS)[0],
                     sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL, regions.SET_LOAD,
                     regions.SET_ENTRIES[0], regions.SET_CURRENT_CALLS[0], regions.SET_ROW_CALLS[0], regions.BOOK_LIST,
+                    regions.PANE_UI2_CALLS[0], regions.PANE_INDEX_CALLS[0],
                     regions.BOOK_MATCH, regions.BOOK_ZONE, regions.BOOK_LABEL):
             with self.assertRaises(ValueError, msg=hex(off)):
                 regions.validate_patches(Table(off))
@@ -206,6 +208,16 @@ class HookSites(unittest.TestCase):
             if 'def validate_patches(table)' in p.read_text(encoding='utf-8'):
                 self.assertIn(p.stem, known, 'recomp/hook_checks.py MODULES')
                 self.assertIn(f'{p.stem}.validate_patches(table)', gen, 'recomp/gen.py main')
+
+    def test_native_ui(self):
+        self.check(native_ui)
+        self.mismatch(native_ui)
+        # each hooked entry and each guarded call is a checked word, and a patch on any of them is refused
+        for _, _, entry, caller in native_ui.HOOKS:
+            self.assertIn(entry, native_ui.WORDS)
+            self.assertIn(caller - 4, native_ui.WORDS)
+        self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
+        self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):
         self.check(render_lists)

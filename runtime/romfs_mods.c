@@ -33,9 +33,10 @@
 // in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own. A placement
 // file that is combined takes no patch.
 //
-// A facial hair head mod (tools/beard_mod.py; its folder holds facial-hair-styles.txt beside romfs/) is left out of a
+// A facial hair head mod (tools/beard_mod.py; its folder holds facial-hair-styles.txt beside romfs/) is not served in a
 // build without the Mustache and Beard hooks (gen.py --avatar-hair-hook on the 2.0.0 main): its heads draw every style
-// at once unless runtime/avatar_beard.c switches them.
+// at once unless runtime/avatar_beard.c switches them. romfs_mod_declines and romfs_mod_file leave its files to the game's
+// archive, and the rest of the mods are served as usual.
 #include "mod_ids.h"
 #include "romfs_mods.h"
 #include "file_patch.h"
@@ -50,12 +51,12 @@
 #include "map_overlay.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
-#if __has_include("avatar_beard_config.h")
-#include "avatar_beard_config.h"   // written by recomp/gen.py
-#endif
-#ifndef AVATAR_BEARD_HOOKS
-#define AVATAR_BEARD_HOOKS 0
-#endif
+
+// Whether this build has the Mustache and Beard hooks. gen.py writes a strong copy returning 1 into the main_table.c of
+// a build lifted with --avatar-hair-hook from the verified 2.0.0 main (recomp/avatar_beard.py TABLE_TEXT), which the
+// install step compiles next to the generated code. This weak copy answers for every other build, and is the one the
+// runtime library has: tools/build_game.py --make-runtime-lib builds it before any game is lifted.
+__attribute__((weak)) int avatar_beard_hooks_built(void) { return 0; }
 
 #define LIST_CAP 4096          // bytes of romfs-enabled.txt
 #define MOD_CAP 32             // enabled mods
@@ -84,6 +85,8 @@ static size_t nfiles;
 static uint64_t files_gen;                 // counts rebuilds, so a merge made for an older map is not kept
 static char order[MOD_CAP][65];            // the enabled mods with a romfs folder, highest priority first
 static int norder;
+static uint8_t order_head[MOD_CAP];        // per mod of order: a facial hair head mod on a build without its hooks
+static int any_head;                       // one of them is
 static size_t npatches;                    // file patches (<path>.xpatch) in the map: none, no patch lookup per open
 static Merged merged[MERGED_CAP];
 static int nmerged;
@@ -262,13 +265,14 @@ static ModFile *find(const char *key);
 static void json_range(const char *key, size_t *lo, size_t *hi);
 static int is_json_of(const char *key, size_t prefix);
 
-// A facial hair head mod on a build without its hooks (see the top of this file): left out, with a log line.
-static int head_mod_left_out(const char *id) {
-    if (AVATAR_BEARD_HOOKS) return 0;
+// A facial hair head mod on a build without its hooks (see the top of this file): asked once per mod at each rebuild,
+// with a log line. romfs_mod_declines and romfs_mod_file then leave its files to the game (head_file_left_out).
+static int head_mod_unserved(const char *id) {
+    if (avatar_beard_hooks_built()) return 0;
     char path[ROMFS_MOD_PATH_CAP];
     int n = snprintf(path, sizeof path, "%s/%s/facial-hair-styles.txt", root, id);
     if (n <= 0 || (size_t)n >= sizeof path || plat_fs_kind(path) != PLAT_FS_FILE) return 0;
-    rt_log("romfs mods: %s is a facial hair head mod, and this build has no facial hair hooks: left out", id);
+    rt_log("romfs mods: %s is a facial hair head mod, and this build has no facial hair hooks: the game reads its own heads", id);
     return 1;
 }
 
@@ -281,6 +285,7 @@ static void rebuild(const char *list) {
     Walk w = {0};
     int mods = 0;
     char line[256], ids[MOD_CAP][65];
+    uint8_t heads[MOD_CAP] = {0};
     for (const char *p = list; *p && mods < MOD_CAP;) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p);
@@ -288,7 +293,7 @@ static void rebuild(const char *list) {
         if (n && n < sizeof line && p[0] != '#') {
             memcpy(line, p, n);
             line[n] = 0;
-            if (valid_id(line, n) && !head_mod_left_out(line)) {
+            if (valid_id(line, n)) {
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
                 if (len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR) {
                     w.hlen = (size_t)len;
@@ -297,11 +302,12 @@ static void rebuild(const char *list) {
                     w.id = line;
                     plat_fs_list(w.host, walk_entry, &w);
                     memcpy(ids[mods], line, n + 1);
+                    heads[mods] = (uint8_t)head_mod_unserved(line);
                     mods++;
                 } else {
                     rt_log("romfs mods: %s has no romfs folder", line);
                 }
-            } else if (!valid_id(line, n)) {
+            } else {
                 rt_log("romfs mods: romfs-enabled.txt has an invalid id");
             }
         }
@@ -348,6 +354,10 @@ static void rebuild(const char *list) {
     files_gen++;
     memcpy(order, ids, sizeof order);
     norder = mods;
+    memcpy(order_head, heads, sizeof order_head);
+    int head = 0;
+    for (int i = 0; i < mods; i++) head |= heads[i];
+    __atomic_store_n(&any_head, head, __ATOMIC_RELAXED);
     Merged gone[MERGED_CAP];
     int ngone = nmerged;
     memcpy(gone, merged, sizeof gone);
@@ -469,6 +479,47 @@ static const char *copy_of(const ModFile *f, const char *id) {
     return NULL;
 }
 
+// English text standing in for a language's: the game reads one text file per run, its language's
+// (bdat/<folder>/common_ms.bdat), so a mod's JSON tables under bdat/us/ alone would show nothing in another language.
+// For a language file key (bdat/<folder>/<name>.bdat, folder one of the eight beside us), the same file under bdat/us/
+// into us; 0 for any other key, us itself included.
+static int lang_fallback_key(const char *key, char *us, size_t cap) {
+    static const char folders[][3] = {"jp", "fr", "ge", "it", "sp", "kr", "cn", "tw"};
+    if (strncmp(key, "bdat/", 5) || !ends(key, ".bdat") || key[7] != '/' || strchr(key + 8, '/')) return 0;
+    for (size_t i = 0; i < sizeof folders / sizeof *folders; i++)
+        if (!strncmp(key + 5, folders[i], 2)) return (size_t)snprintf(us, cap, "bdat/us/%s", key + 8) < cap;
+    return 0;
+}
+
+// Whether mod id has its own copy of key's JSON table named name (bdat/<folder>/common_ms/<name>); under lock.
+static int own_json(const char *key, const char *name, const char *id) {
+    char k[1100];
+    size_t pre = json_prefix(key);
+    if ((size_t)snprintf(k, sizeof k, "%.*s/%s", (int)(pre - 1), key, name) >= sizeof k) return 1;
+    ModFile *f = find(k);
+    return f && copy_of(f, id);
+}
+
+// Whether the English copy f (bdat/us/<name>/<table>.json, prefix the length of bdat/us/<name>/) stands in for mod
+// id's table of language file key: the mod has the English table, no whole copy of key and no copy of that table of
+// its own. Per table: a mod that translated some tables keeps English for the rest. Under lock.
+static int stands_in(const char *key, const ModFile *f, size_t prefix, const char *id) {
+    ModFile *whole = find(key);
+    return is_json_of(f->key, prefix) && copy_of(f, id) && !(whole && copy_of(whole, id)) &&
+           !own_json(key, f->key + prefix, id);
+}
+
+// How many English tables stand in for a language file key's, over every enabled mod; under lock.
+static size_t fallbacks(const char *key) {
+    char us[1100];
+    if (!lang_fallback_key(key, us, sizeof us)) return 0;
+    size_t lo = 0, hi = 0, pre = json_prefix(us), n = 0;
+    json_range(us, &lo, &hi);
+    for (int m = 0; m < norder; m++)
+        for (size_t i = lo; i < hi; i++) n += (size_t)stands_in(key, &files[i], pre, order[m]);
+    return n;
+}
+
 static uint32_t fnv(uint32_t h, const void *p, size_t n) {
     for (const uint8_t *b = p; n--; b++) h = (h ^ *b) * 16777619u;
     return h;
@@ -580,39 +631,50 @@ static void refresh_sigs(void) {
     looked_here = 1;
 }
 
+// A copy of path onto a JSON list (*json, *n of *cap); 0 when out of memory.
+static int push_json(const char ***json, int *n, int *cap, const char *path) {
+    if (*n == *cap) {
+        const char **g = realloc(*json, (size_t)(*cap ? *cap * 2 : 16) * sizeof **json);
+        if (!g) return 0;
+        *json = g;
+        *cap = *cap ? *cap * 2 : 16;
+    }
+    return ((*json)[(*n)++] = strdup(path)) != NULL;
+}
+
 // Per enabled mod with a copy of data table key or JSON tables of it, in priority order: those files as in[] (the
 // count), with copies of the paths (in in[] itself: each mod's id, full copy and JSON list) for the caller to free with free_gathered; any number of JSON tables. *merge: 1
 // when they are to be merged (JSON tables, or two or more full copies). Under the map's lock.
 static int gather(const char *key, BdatModFiles *in, int *ok, int *merge) {
     ModFile *f = find(key);
-    size_t lo = 0, hi = 0, pre = json_prefix(key);
+    size_t lo = 0, hi = 0, pre = json_prefix(key), ulo = 0, uhi = 0, upre = 0;
     int nin = 0, full = 0, json_any = 0;
+    char us[1100];
     json_range(key, &lo, &hi);
+    if (lang_fallback_key(key, us, sizeof us)) {   // a language's text file: the mods' English tables where they have none
+        json_range(us, &ulo, &uhi);
+        upre = json_prefix(us);
+    }
     *ok = 1;
     for (int m = 0; m < norder; m++) {
         const char *copy_full = f ? copy_of(f, order[m]) : NULL;
         const char **json = NULL;
         int njson = 0, cap = 0;
-        for (size_t i = lo; i < hi; i++) {
+        for (size_t i = lo; i < hi && *ok; i++) {
             const char *p = is_json_of(files[i].key, pre) ? copy_of(&files[i], order[m]) : NULL;
-            if (!p) continue;
-            if (njson == cap) {
-                const char **g = realloc(json, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *json);
-                if (!g) {
-                    *ok = 0;
-                    break;
-                }
-                json = g;
-            }
-            if (!(json[njson++] = strdup(p))) *ok = 0;
+            if (p && !push_json(&json, &njson, &cap, p)) *ok = 0;
         }
+        int own = njson;   // the English ones after the mod's own (BdatModFiles nfallback)
+        for (size_t i = ulo; i < uhi && *ok; i++)
+            if (stands_in(key, &files[i], upre, order[m]) && !push_json(&json, &njson, &cap, copy_of(&files[i], order[m])))
+                *ok = 0;
         if (!copy_full && !njson) {
             free(json);
             continue;
         }
         char *id = strdup(order[m]), *copy = copy_full ? strdup(copy_full) : NULL;
         if (!id || (copy_full && !copy)) *ok = 0;
-        in[nin++] = (BdatModFiles){id, copy, json, njson};
+        in[nin++] = (BdatModFiles){id, copy, json, njson, njson - own};
         full += copy_full != NULL;
         json_any |= njson > 0;
     }
@@ -688,6 +750,7 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     if (table) {   // a data table's JSON tables, a placement file's records, the raster's paint files (<file>/<any>.json)
         json_range(key, &lo, &hi);
         for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(key));
+        nj += fallbacks(key);   // a language's text file: English tables of mods with none of their own (gather)
     }
     // a placement file is combined when a mod has records for it or two mods have it whole, and the raster is painted
     // only from paint files or two or more whole copies; otherwise either is a file like any other, which a file patch
@@ -908,6 +971,17 @@ static int claimed_by_part(char *one) {
 
 static uint64_t declines_key(char *one, uint64_t list);
 
+// key's file comes from a facial hair head mod that this build doesn't serve (head_mod_unserved): the game's own is read.
+static int head_file_left_out(const char *key) {
+    if (!__atomic_load_n(&any_head, __ATOMIC_RELAXED)) return 0;
+    plat_mutex_lock_shared(&lock);
+    ModFile *f = find(key);
+    int rank = f ? rank_of(f->host) : norder;
+    int r = rank < norder && order_head[rank];
+    plat_mutex_unlock_shared(&lock);
+    return r;
+}
+
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
     // One entry, then the empty string that ends the list. Thread-local: the archive walks it right away on this thread.
@@ -957,6 +1031,8 @@ static uint64_t declines_key(char *one, uint64_t list) {
         if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
         return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
+    } else if (head_file_left_out(one)) {
+        return list;
     }
     one[strlen(one) + 1] = 0;
     if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from %s", one, sim_text_wanted(one) ? "simulated online" : "a mod");
@@ -974,7 +1050,8 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
     }
     if (!make_key(path, key, sizeof key)) return 0;
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(key)) return 0;   // no mods: only our text
-    return lookup(key, out, cap, *mount ? mount : NULL);
+    // a head mod's file that romfs_mod_declines leaves to the archive is the game's on a direct open too
+    return lookup(key, out, cap, *mount ? mount : NULL) && !head_file_left_out(key);
 }
 
 // ---- switching, for the F1 menu (runtime/mod_library.c) ------------------------------------------------------------------------------------------

@@ -3,29 +3,29 @@ game archive reader on a small archive the test builds itself.
 
 Run: python tests/beard_mod_test.py -v
 """
+import ast
 import builtins
 import contextlib
 import io
 import json
+import subprocess
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import beard_mod as bm  # noqa: E402
+from beard_manifest_test import mesh_line  # noqa: E402
 
 try:
     from compression import zstd
 except ImportError:   # before Python 3.14
     zstd = None
-
-
-def mesh_line(head='fc121001', tag='U2', offset=4096, stride=16, first=3, last=40, runs='3-17,20,22-40'):
-    return 'mesh %s %s %d %d %d %d %s %s %s' % (head, tag, offset, stride, first, last, '11' * stride, '22' * stride, runs)
 
 
 class Counts(unittest.TestCase):
@@ -54,70 +54,6 @@ class Counts(unittest.TestCase):
             self.assertRegex(name, r'^fc1[1-8]\d{4}$')
 
 
-class Manifest(unittest.TestCase):
-    def test_written_text_reads_back(self):
-        last_beard = 'D%d' % bm.MAX_LOWER
-        lines = [mesh_line(), mesh_line(head='fc131003', tag=last_beard, first=0, last=0, runs='0')]
-        m = bm.parse_manifest(bm.manifest_text(bm.DONORS_UPPER, bm.DONORS_LOWER[:3], lines))
-        self.assertEqual((m['version'], m['upper'], m['lower']), (bm.MANIFEST_VERSION, len(bm.DONORS_UPPER), 3))
-        self.assertEqual([(x['head'], x['upper'], x['n']) for x in m['meshes']], [('fc121001', True, 2), ('fc131003', False, bm.MAX_LOWER)])
-        self.assertEqual(m['meshes'][0]['vertices'], [(3, 17), (20, 20), (22, 40)])
-        self.assertEqual((m['meshes'][0]['offset'], m['meshes'][0]['stride']), (4096, 16))
-
-    def test_the_version_line_comes_first_then_the_counts_and_the_mesh_lines(self):
-        text = bm.manifest_text(bm.DONORS_UPPER[:1], bm.DONORS_LOWER[:2], [mesh_line()])
-        lines = text.splitlines()
-        self.assertEqual(lines[0], 'xcx-facial-hair-styles 1')
-        self.assertEqual(lines[1:3], ['upper 1', 'lower 2'])
-        self.assertTrue(lines[3].startswith('mesh fc121001 U2 4096 16 3 40 '))
-        self.assertEqual(lines[4:], ['# upper 1: fc121003', '# lower 1: fc121001', '# lower 2: fc121002'])
-        self.assertTrue(text.endswith('\n'))
-
-    def test_a_longer_list_is_cut_to_the_limits(self):
-        m = bm.parse_manifest(bm.manifest_text(['a'] * (bm.MAX_UPPER + 5), ['b'] * (bm.MAX_LOWER + 12), []))
-        self.assertEqual((m['upper'], m['lower']), (bm.MAX_UPPER, bm.MAX_LOWER))
-
-    def test_a_file_without_the_version_line_reads_as_version_1(self):
-        m = bm.parse_manifest('upper %d\nlower %d\n' % (bm.MAX_UPPER, bm.MAX_LOWER) + mesh_line() + '\n# lower 1: fc121001\n')
-        self.assertEqual((m['version'], m['upper'], m['lower'], len(m['meshes'])), (1, bm.MAX_UPPER, bm.MAX_LOWER, 1))
-
-    def test_counts_are_limited_when_read(self):
-        for text, want in (('upper -3\nlower 99\n', (0, bm.MAX_LOWER)), ('upper 99\nlower -1\n', (bm.MAX_UPPER, 0)), ('upper 0\nlower 0\n', (0, 0))):
-            m = bm.parse_manifest(text)
-            self.assertEqual((m['upper'], m['lower']), want, text)
-
-    def test_blank_comment_and_unknown_lines_are_skipped(self):
-        m = bm.parse_manifest('\n# a note\nupper 2\nsomething else 5\n\nlower 3\n')
-        self.assertEqual((m['upper'], m['lower'], m['meshes']), (2, 3, []))
-
-    def test_a_newer_version_is_refused(self):
-        with self.assertRaisesRegex(bm.ManifestError, 'line 1: format version 2'):
-            bm.parse_manifest('xcx-facial-hair-styles 2\nupper 1\n')
-
-    def test_malformed_lines_are_refused_with_their_line_number(self):
-        bad = {
-            'upper many': 'line 2',
-            'xcx-facial-hair-styles': 'version line',
-            'mesh fc121001 U2 4096 16': 'mesh line has 9 fields',
-            mesh_line(head='fc999999'): 'not one of the heads',
-            mesh_line(tag='U%d' % (bm.MAX_UPPER + 1)): 'not a style',
-            mesh_line(tag='D%d' % (bm.MAX_LOWER + 1)): 'not a style',
-            mesh_line(tag='X1'): 'not a style',
-            mesh_line().replace(' 16 ', ' 0 ', 1): 'not a vertex range',
-            mesh_line(stride=bm.MAX_STRIDE + 1): 'not a vertex range',
-            mesh_line(first=40, last=3, runs='3-40'): 'not a vertex range',
-            mesh_line().replace(' 11', ' zz', 1): 'does not parse',
-            mesh_line().replace('1111 ', '11 ', 1): 'must be 16 bytes',
-            mesh_line(runs='3-17,20,22-39'): 'ascending runs',
-            mesh_line(runs='4-40'): 'ascending runs',
-            mesh_line(runs='3-17,10-40'): 'ascending runs',
-            mesh_line(runs='3-1-40'): 'does not parse',
-        }
-        for text, why in bad.items():
-            with self.subTest(text=text), self.assertRaisesRegex(bm.ManifestError, why):
-                bm.parse_manifest('upper 1\n' + text + '\n')
-
-
 class CheckMod(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -139,6 +75,25 @@ class CheckMod(unittest.TestCase):
         code, out, err = self.check()
         self.assertEqual((code, err), (0, ''))
         self.assertIn('format version 1, 2 mustache styles, 1 beard styles, 3 meshes on 1 heads', out)
+
+    def test_the_donor_list_of_the_manifest_is_compared_with_this_tools(self):
+        lines = [mesh_line(tag='U1'), mesh_line(tag='U2'), mesh_line(tag='D1')]
+        self.write(bm.manifest_text(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1], lines))
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('styles %s: the donor list of this tool' % bm.styles_hash(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1]), out)
+        self.write(bm.manifest_text(bm.DONORS_UPPER[1:3], bm.DONORS_LOWER[:1], lines))   # other donors in the same places
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('not the donor list of this tool', out)
+        self.write(''.join(l + '\n' for l in bm.manifest_text(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1], lines).splitlines() if not l.startswith('styles')))
+        code, out, err = self.check()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('no styles line', out)
+
+    def test_the_hash_of_the_shipped_donor_lists(self):
+        # a changed list changes the hash of every mod built from it: the example in docs/facial-hair-mod.md names this value
+        self.assertEqual(bm.styles_hash(bm.DONORS_UPPER, bm.DONORS_LOWER), '6f9959d2fc1c5c69')
 
     def test_every_head_of_a_mod_is_checked(self):
         heads = ('fc121001', 'fc121003', 'fc131002')
@@ -163,14 +118,49 @@ class CheckMod(unittest.TestCase):
 
     def test_no_manifest_and_a_broken_manifest_fail(self):
         self.assertEqual(self.check()[0], 1)
-        self.write('upper 1\nmesh nonsense\n')
+        self.write('xcx-facial-hair-styles 1\nupper 1\nmesh nonsense\n')
         code, _, err = self.check()
         self.assertEqual(code, 1)
-        self.assertIn('line 2', err)
+        self.assertIn('line 3', err)
+        self.write('upper 1\nlower 1\n')   # no version line
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('the first line must be the version line', err)
 
     def test_a_manifest_without_meshes_fails(self):
-        self.write('upper 1\nlower 1\n')
+        self.write('xcx-facial-hair-styles 1\nupper 1\nlower 1\n')
         self.assertEqual(self.check()[0], 1)
+
+
+class GameFileChecks(unittest.TestCase):
+    """What the tool needs of a game file is checked with real tests, not assert statements, which python -O removes."""
+
+    TOOLS = ROOT / 'tools'
+
+    def donor_with_attributes(self, attrs):
+        return SimpleNamespace(meshes=[(0, 0, 0, 0)], vbs=[dict(attrs=attrs)], ibs=[dict()])
+
+    def test_require_passes_and_stops(self):
+        bm.require(True, 'never shown')
+        with self.assertRaisesRegex(SystemExit, 'unexpected game file: the stream is cut'):
+            bm.require(False, 'the stream is cut')
+
+    def test_a_donor_without_texture_coordinates_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, 'no 2 float texture coordinate'):
+            bm.uv_transfer(self.donor_with_attributes([(0, 12), (3, 4), (6, 8)]), 0)
+
+    def test_the_same_refusal_holds_under_python_O(self):
+        code = ('from types import SimpleNamespace as N\nimport beard_mod\n'
+                'try:\n    beard_mod.uv_transfer(N(meshes=[(0, 0, 0, 0)], vbs=[dict(attrs=[(0, 12), (3, 4), (6, 8)])], ibs=[dict()]), 0)\n'
+                'except SystemExit as e:\n    raise SystemExit(0 if "texture coordinate" in str(e) else "wrong message: %s" % e)\n'
+                'raise SystemExit("accepted")\n')
+        result = subprocess.run([sys.executable, '-O', '-c', code], cwd=self.TOOLS, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+
+    def test_the_tool_has_no_assert_statements(self):
+        for name in ('beard_mod.py', 'beard_manifest.py'):
+            tree = ast.parse((self.TOOLS / name).read_text(encoding='utf-8'))
+            self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [], name)
 
 
 class Environment(unittest.TestCase):
@@ -263,8 +253,8 @@ class ArchiveReader(unittest.TestCase):
 
 
 class WriteMod(unittest.TestCase):
-    """The manifest is the sign of a finished mod, so it is written last and no failed run leaves one next to heads it does not describe.
-    build_head and fit_manifest read game models; the tests stand in for them."""
+    """The runtime knows a facial hair mod by its manifest, so the folder has one at every moment and it never describes heads that are not there:
+    a manifest without styles goes first, the finished one replaces it last. build_head and fit_manifest read game models; the tests stand in for them."""
 
     HEADS = bm.HEADS[:3]
 
@@ -276,12 +266,14 @@ class WriteMod(unittest.TestCase):
         self.generation = b'first'
         self.fail_head = None
         self.fail_manifest_of = None
+        self.seen = []   # the manifest's text each time a head is built
         for target, fake in (('build_head', self.build_head), ('fit_manifest', self.fit_manifest)):
             patcher = mock.patch.object(bm, target, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def build_head(self, head, donors, upper, lower, cfg):
+        self.seen.append(self.manifest.read_text() if self.manifest.exists() else None)
         if head == self.fail_head:
             raise RuntimeError('cannot build ' + head)
         return self.generation + b' wimdo of ' + head.encode(), self.generation + b' wismt of ' + head.encode(), 'stand-in'
@@ -299,43 +291,55 @@ class WriteMod(unittest.TestCase):
     def head_files(self):
         return sorted(p.name for p in (self.folder / 'romfs' / 'chr' / 'fc').iterdir())
 
+    def assert_no_styles(self):
+        """The manifest is there, says upper 0 and lower 0 and lists no mesh; the folder holds nothing else but the heads."""
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, styles='e3b0c44298fc1c14', meshes=[]))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
+
     def test_a_finished_run_has_every_head_and_a_manifest_that_lists_them(self):
         self.write()
         self.assertEqual(self.head_files(), sorted('%s.%s' % (h, e) for h in self.HEADS for e in ('wimdo', 'wismt')))
         m = bm.parse_manifest(self.manifest.read_text())
+        self.assertEqual((m['upper'], m['lower']), (1, 0))
         self.assertEqual([x['head'] for x in m['meshes']], list(self.HEADS))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
-    def test_a_failure_after_the_heads_leaves_no_manifest(self):
+    def test_a_manifest_without_styles_is_there_before_the_first_head_is_built(self):
+        self.write()
+        placeholder = bm.manifest_text((), (), [])
+        self.assertEqual(self.seen, [placeholder] * len(self.HEADS))
+        self.assertEqual(placeholder.splitlines()[:3], ['xcx-facial-hair-styles 1', 'upper 0', 'lower 0'])
+
+    def test_a_failure_after_the_heads_leaves_the_manifest_without_styles(self):
         self.fail_manifest_of = self.HEADS[-1]
         with self.assertRaisesRegex(RuntimeError, 'cannot read'):
             self.write()
         self.assertEqual(len(self.head_files()), 2 * len(self.HEADS))
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
 
-    def test_a_failure_while_writing_the_manifest_leaves_neither_it_nor_a_temporary_file(self):
-        with mock.patch.object(bm, 'manifest_text', side_effect=RuntimeError('disk full')):
+    def test_a_failure_while_writing_the_final_manifest_leaves_the_placeholder_and_no_temporary_file(self):
+        real = bm.manifest_text
+        with mock.patch.object(bm, 'manifest_text', side_effect=[real((), (), []), RuntimeError('disk full')]):
             with self.assertRaisesRegex(RuntimeError, 'disk full'):
                 self.write()
-        self.assertFalse(self.manifest.exists())
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['romfs'])
+        self.assert_no_styles()
 
     def test_a_failing_rerun_does_not_leave_the_old_manifest_next_to_new_heads(self):
         self.write()
-        self.assertTrue(self.manifest.exists())
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text())['upper'], 1)
         self.generation, self.fail_head = b'second', self.HEADS[1]
         with self.assertRaisesRegex(RuntimeError, 'cannot build'):
             self.write()
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
         first = (self.folder / 'romfs' / 'chr' / 'fc' / (self.HEADS[0] + '.wimdo')).read_bytes()
         self.assertTrue(first.startswith(b'second'))
 
-    def test_a_rerun_that_fails_on_its_first_head_removes_the_old_manifest_too(self):
+    def test_a_rerun_that_fails_on_its_first_head_does_not_keep_the_old_manifest_either(self):
         self.write()
         self.fail_head = self.HEADS[0]
         with self.assertRaises(RuntimeError):
             self.write()
-        self.assertFalse(self.manifest.exists())
+        self.assert_no_styles()
 
     def test_a_good_rerun_replaces_the_manifest(self):
         self.write()
@@ -362,6 +366,43 @@ class Command(unittest.TestCase):
         code, err = self.run_main('--romfs', 'nowhere', '--out', 'x', '--heads', 'fc111002,fc999999')
         self.assertEqual(code, 2)
         self.assertIn('--heads takes some of', err)
+
+    def test_heads_without_the_one_that_locates_the_manifest_are_refused_before_any_file_is_read(self):
+        self.assertIn(bm.ANCHOR_HEAD, bm.HEADS)
+        for heads in ('fc121001', 'fc121001,fc131003', ','.join(bm.HEADS[1:])):
+            with self.subTest(heads=heads):
+                code, err = self.run_main('--romfs', 'nowhere', '--out', 'x', '--heads', heads)
+                self.assertEqual(code, 2)
+                self.assertIn('--heads must include fc111002', err)
+                self.assertIn('beside chr/fc/fc111002.wimdo', err)
+
+    def make_heads(self, folder, names, ext=('wimdo', 'wismt')):
+        fc = Path(folder, 'romfs', 'chr', 'fc')
+        fc.mkdir(parents=True)
+        for name in names:
+            for e in ext:
+                (fc / ('%s.%s' % (name, e))).write_bytes(b'x')
+
+    def test_other_heads_of_the_folder_are_found_by_either_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bm.other_heads(tmp, bm.HEADS), [])   # no romfs folder yet
+            self.make_heads(tmp, bm.HEADS[1:3])
+            Path(tmp, 'romfs', 'chr', 'fc', bm.HEADS[4] + '.wismt').write_bytes(b'x')   # a head with only one of its two files counts too
+            Path(tmp, 'romfs', 'chr', 'fc', 'fc999999.wimdo').write_bytes(b'x')   # not one of the tool's heads
+            self.assertEqual(bm.other_heads(tmp, [bm.ANCHOR_HEAD]), [bm.HEADS[1], bm.HEADS[2], bm.HEADS[4]])
+            self.assertEqual(bm.other_heads(tmp, [bm.ANCHOR_HEAD, bm.HEADS[2]]), [bm.HEADS[1], bm.HEADS[4]])
+            self.assertEqual(bm.other_heads(tmp, bm.HEADS), [])
+
+    def test_a_partial_run_over_a_folder_with_other_heads_is_refused_before_any_file_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_heads(tmp, ('fc121001', 'fc131003'), ext=('wimdo',))
+            code, err = self.run_main('--romfs', 'nowhere', '--out', tmp, '--heads', 'fc111002')
+            self.assertEqual(code, 2)
+            self.assertIn('already holds fc121001, fc131003', err)
+            self.assertIn('List all the heads of the mod in --heads', err)
+            self.assertEqual(sorted(p.name for p in Path(tmp, 'romfs', 'chr', 'fc').iterdir()), ['fc121001.wimdo', 'fc131003.wimdo'])   # nothing was written
+            code, err = self.run_main('--romfs', 'nowhere', '--out', tmp, '--heads', 'fc111002,fc121001,fc131003')   # the same heads and more is fine: it goes on to read the game
+            self.assertNotIn('already holds', err)
 
     def test_no_style_at_all_is_refused(self):
         code, err = self.run_main('--romfs', 'a', '--out', 'b', '--upper', '-1', '--lower', '0')

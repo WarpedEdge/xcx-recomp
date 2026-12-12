@@ -25,11 +25,16 @@ int avatar_beard_hige(Cpu *c);
 void avatar_beard_tick(uint64_t ui);
 
 // The Mustache (kind 7) and Beard (kind 8) grids' item loop (main+0x76dd90, UI object ui): the number of items the grid
-// gets (real is the game's own count), and the id of item index of either grid when the game's id vector (begin and end
-// at vec and vec + 8) has none for it.
+// has (real: the game's own count), and the id of item index of either grid when the game's id vector (begin and end at
+// vec and vec + 8) has none for it.
 uint32_t avatar_beard_count(uint64_t ui, int kind, uint32_t real);
 uint32_t avatar_beard_item(uint64_t ui, uint32_t index, uint32_t cur, uint64_t vec);
 // The player picked item index of the Mustache (upper = 1) or the Beard grid (main+0x778b90).
 void avatar_beard_pick(uint64_t ui, int upper, uint32_t index);
 // The record loader (main+0x769ee0) just set the creator's words from the avatar record rec: the picked items are put back.
 void avatar_beard_loaded(uint64_t ui, uint64_t rec);
+// Each present (runtime/boot.c rt_frame_presented): the picks file is written once the creator is gone, if it changed.
+// One atomic load while nothing changed.
+void avatar_beard_present(void);
+// The game exits: the picks file is written if it changed.
+void avatar_beard_flush(void);

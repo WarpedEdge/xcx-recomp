@@ -14,12 +14,15 @@
 #include <string.h>
 
 #include "achievements.h"
+#include "avatar_beard.h"
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
 #include "state_log.h"
 #include "dev_warp.h"
 #include "fs.h"
+#include "romfs_mods.h"
+#include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
 #include "mod_state.h"
@@ -459,6 +462,8 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_battle_results_update();
     rt_battle_music_update();
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
+    collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
+    avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {
         quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here
@@ -479,6 +484,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fflush(stdout);
     fflush(stderr);
     fs_save_flush();
+    avatar_beard_flush();
     if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();
@@ -522,6 +528,7 @@ void rt_boot(void) {
     rt_patches_init();
     rt_dawn_dusk_init();
     sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
+    rt_native_ui_route_fixed();   // the Online mode is applied: who owns the squad screen cards is fixed (native_ui_adapter.c)
     rt_aniso_init();
     frame_step_init();
     res_init();
@@ -539,6 +546,7 @@ void rt_boot(void) {
     }
     voice_lang_init();
     minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
+    romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
     dev_state_start();

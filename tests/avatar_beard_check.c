@@ -11,6 +11,11 @@
 //     toolong  a picks file with more lines than this build keeps is left as it is
 //     field    the player's own avatar in the field: the picks of the game data's record, which models are asked about
 //              (the answers of runtime/player_model.c are stood in for)
+//     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
+//              version 1 file
+//     write    the picks file is written a second after the last change, when the creator closes, and at the exit
+//     ioerr    a picks file with a read error partway is left as it is (only with tests/avatar_beard_ioerr.h, which
+//              avatar_beard_check.py builds runtime/avatar_beard.c with for this mode)
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +58,10 @@ static char folder[600], profile[700], moddir[700], side_file[800], manifest_fil
 static RtConfig config;
 const RtConfig *rt_config(void) { return &config; }
 
+// One thread here: the locks have nothing to keep apart.
+void plat_mutex_lock(PlatMutex *m) { (void)m; }
+void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+
 static int writes;   // the picks file's writes
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     FILE *f = fopen(path, "wb");
@@ -72,8 +81,6 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
 }
 
 uint64_t plat_now_ns(void) { return 0; }
-void plat_mutex_lock(PlatMutex *m) { (void)m; }   // one thread
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 
 // player_model.c's answers: a table of controllers, every other one not known
 static struct { const void *ctl; int answer; } answers[3];
@@ -183,6 +190,10 @@ static void tick(void) {
     memset(&c, 0, sizeof c);
     c.x[0] = U;
     creator_ui_tick(&c);
+}
+static void settle(void) {   // a second with no change, then the creator's update: the picks file is written
+    ticks += 60;
+    tick();
 }
 
 // The category list's items (kinds 1, 2, 8 Mustache, 9 Beard) and the cursor on one; the grid with n items.
@@ -307,7 +318,12 @@ static void check_main(void) {
     manifest(text);
     CHECK(count(7, 2) == 5 && count(8, 2) == 9, "4 and 8 styles: counts %u, %u", count(7, 2), count(8, 2));
     manifest("upper 3\nlower 6\n");
-    CHECK(count(7, 2) == 4 && count(8, 2) == 7, "no version line: counts %u, %u", count(7, 2), count(8, 2));
+    CHECK(count(7, 2) == 2 && count(8, 2) == 2, "no version line: counts %u, %u", count(7, 2), count(8, 2));
+    CHECK(strstr(logbuf, "does not start with its version line"), "no version line: not logged");
+    manifest("upper 3\nxcx-facial-hair-styles 1\nlower 6\n");
+    CHECK(count(7, 2) == 2 && count(8, 2) == 2, "the version line second: counts %u, %u", count(7, 2), count(8, 2));
+    manifest("\n# made by hand\n  \nxcx-facial-hair-styles 1\nupper 3\nlower 6\n");
+    CHECK(count(7, 2) == 4 && count(8, 2) == 7, "blank lines and a comment first: counts %u, %u", count(7, 2), count(8, 2));
     manifest("xcx-facial-hair-styles 1\nupper 9\nlower -3\n");
     CHECK(count(7, 2) == 5 && count(8, 2) == 1, "limits: counts %u, %u", count(7, 2), count(8, 2));
     CHECK(strstr(logbuf, "upper 9 is limited to 4") && strstr(logbuf, "lower -3 is limited to 0"), "limits: not logged");
@@ -352,28 +368,37 @@ static void check_main(void) {
     rec_flags(1, 0);
     loaded();
     CHECK(mustache_word() == 1 && beard_word() == 0, "preset: words %u, %u", mustache_word(), beard_word());
+    settle();
     CHECK(side_lines(NULL, NULL, 0) == -1, "preset: the picks file was written");
 
     // a pick keeps one line for the record; a pick past the styles is none; the same pick again writes nothing
     uint64_t k1 = rec_key();
     pick(1, 3);
+    settle();
     uint64_t keys[600];
     unsigned st[600][2];
     CHECK(side_lines(keys, st, 600) == 1 && keys[0] == k1 && st[0][0] == 3 && st[0][1] == 0, "pick: the file's line");
     pick(1, 9);
+    settle();
     CHECK(side_lines(keys, st, 600) == 1 && st[0][0] == 0, "a pick past the styles: Mustache %u", st[0][0]);
     pick(1, 3);
+    settle();
     int w = writes;
     pick(1, 3);
+    settle();
     CHECK(writes == w, "the same pick wrote the file again");
-    tick();
     CHECK(mustache_word() == 3, "the update did not put the pick in the UI's word: %u", mustache_word());
 
-    // an edit (one byte) renames the line; the on/off bits are not part of the key
+    // an edit (one byte) of a line the file has adds a line: a saved game may hold the record the line is for. Edits
+    // before the next write (a slider dragged) rename the line they added. The on/off bits are not part of the key.
+    ui[UI_RECORD + 0x10]++;
+    loaded();
     ui[UI_RECORD + 0x10]++;
     loaded();
     uint64_t k1e = rec_key();
-    CHECK(side_lines(keys, st, 600) == 1 && keys[0] == k1e && st[0][0] == 3, "edit: the line was not renamed");
+    settle();
+    CHECK(side_lines(keys, st, 600) == 2 && keys[0] == k1 && st[0][0] == 3 && keys[1] == k1e && st[1][0] == 3,
+          "edit: the written line was renamed, or the drag left more than one line");
     rec_flags(1, 1);
     CHECK(rec_key() == k1e, "the Beard bit changed the key");
     rec_flags(1, 0);
@@ -387,14 +412,16 @@ static void check_main(void) {
     CHECK(mustache_word() == 1, "second preset: Mustache word %u", mustache_word());
     uint64_t k2 = rec_key();
     pick(0, 5);
-    CHECK(side_lines(keys, st, 600) == 2 && keys[1] == k2 && st[1][0] == 1 && st[1][1] == 5, "second avatar's line");
+    settle();
+    CHECK(side_lines(keys, st, 600) == 3 && keys[2] == k2 && st[2][0] == 1 && st[2][1] == 5, "second avatar's line");
 
     // the first avatar again: its picks are back, and its line is now the one used last
     memcpy(ui + UI_RECORD, saved1, sizeof saved1);
     loaded();
     CHECK(mustache_word() == 3 && beard_word() == 0, "saved avatar: words %u, %u", mustache_word(), beard_word());
     CHECK(strstr(logbuf, "its picks were kept"), "saved avatar: not logged");
-    CHECK(side_lines(keys, st, 600) == 2 && keys[0] == k2 && keys[1] == k1e, "saved avatar: its line did not move last");
+    settle();
+    CHECK(side_lines(keys, st, 600) == 3 && keys[1] == k2 && keys[2] == k1e, "saved avatar: its line did not move last");
 
     // an unknown record that differs in many bytes (another hairstyle): the picks are kept and get a line
     rec_fill(90);
@@ -402,7 +429,8 @@ static void check_main(void) {
     loaded();
     CHECK(mustache_word() == 3, "another hairstyle: Mustache word %u", mustache_word());
     uint64_t k3 = rec_key();
-    CHECK(side_lines(keys, st, 600) == 3 && keys[0] == k2 && keys[1] == k1e && keys[2] == k3 && st[2][0] == 3,
+    settle();
+    CHECK(side_lines(keys, st, 600) == 4 && keys[1] == k2 && keys[2] == k1e && keys[3] == k3 && st[3][0] == 3,
           "another hairstyle: the lines");
 
     // the head: on the creator's avatar exactly the picked style; on another model the numbered ones off
@@ -426,20 +454,20 @@ static void check_main(void) {
     // the cursor: the grid opens on the worn item, then the item under it is what the avatar draws
     set_category(2, 1);
     set_grid(5, 1);
-    put32(ctl + 0x2c0, 0);
+    put32(ctl + 0x2c0, 0x10);   // another dirty bit of the game's
     tick();
     CHECK(get32(grid + 0xc) == 3, "the grid opened on item %u, not the worn 3", get32(grid + 0xc));
     for (int i = 0; i < 4; i++) tick();
     put32(grid + 0xc, 4);
     tick();
-    CHECK(get32(ctl + 0x2c0) & 4, "the cursor's move did not run the facial-hair loop again");
+    CHECK(get32(ctl + 0x2c0) == 0x14, "the cursor's move: dirty word %#x, not 0x14", get32(ctl + 0x2c0));
     set_comp(ctl, C_U4, 0.0f);
     CHECK(comp(C_U4) == 1.0f && comp(C_U3) == 0.0f, "cursor on 4: higeU4 %g, higeU3 %g", comp(C_U4), comp(C_U3));
     CHECK(mustache_word() == 3, "cursor on 4: the pick changed to %u", mustache_word());
     rec_fill(130);   // the game's preview record while the cursor is on an item: not another avatar
     rec_flags(1, 0);
     loaded();
-    CHECK(side_lines(keys, st, 600) == 3, "a preview record changed the picks file");
+    CHECK(side_lines(keys, st, 600) == 4, "a preview record changed the picks file");
     set_category(2, 0);
     tick();
     set_comp(ctl, C_U3, 0.0f);
@@ -449,6 +477,13 @@ static void check_main(void) {
     tick();
     set_comp(ctl, C_D1, 0.0f);
     CHECK(comp(C_D8) == 0.0f && comp(C_U3) == 1.0f, "Beard cursor 7: a style that has no component was drawn");
+    set_category(3, 0);
+    tick();
+
+    // a category cursor past every category (idx + 1 wraps in 32 bits): no category, nothing read past the list
+    set_category(0xffffffffu, 1);
+    tick();
+    CHECK(mustache_word() == 3, "category cursor 0xffffffff: Mustache word %u", mustache_word());
     set_category(3, 0);
     tick();
 
@@ -476,6 +511,7 @@ static void check_main(void) {
     no_mod();
     w = writes;
     pick(1, 2);
+    settle();
     CHECK(count(7, 2) == 2 && hige(3, HIGE_CALLER) == -1 && writes == w, "mod removed: the hooks still act");
     set_comp(ctl, C_UA, 1.0f);
     CHECK(comp(C_UA) == UNSET && comp(C_U2) == 0.0f, "mod removed: the head's numbered components not off");
@@ -493,9 +529,9 @@ static void side_preset(const char *first, int lines, uint64_t first_key) {
     write_text(side_file, head_text);
 }
 
-static void avatar_up(void) {
+static void avatar_up_with(const char *manifest_text) {
     creator_up();
-    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    manifest(manifest_text);
     set_tab(0);
     tick();
     set_tab(5);
@@ -503,6 +539,68 @@ static void avatar_up(void) {
     loaded();
     rec_fill(220);
     loaded();
+}
+static void avatar_up(void) { avatar_up_with("xcx-facial-hair-styles 1\nupper 4\nlower 8\n"); }
+
+static int occurrences(const char *hay, const char *needle) {
+    int n = 0;
+    for (const char *p = hay; (p = strstr(p, needle)); p++) n++;
+    return n;
+}
+
+// A saved avatar is worn when its line's styles are the mod's or not known, and keeps its line but wears nothing when
+// they are another list's, with one log line. A version 1 file is read, and written as version 2.
+static void check_styles(void) {
+    rec_fill(7);
+    unsigned long long ka = rec_key();
+    rec_fill(8);
+    unsigned long long kb = rec_key();
+    rec_fill(9);
+    unsigned long long kc = rec_key();
+    char text[600], want[100];
+    snprintf(text, sizeof text, "xcx-facial-hair-sidecar 1\n%016llx 2 3\n%016llx 4 5 1111111111111111\n%016llx 1 6 cdf26da00f3223d9\n",
+             ka, kb, kc);
+    write_text(side_file, text);
+    avatar_up_with("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+
+    rec_fill(7);   // a line of unknown styles: worn
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 2 && beard_word() == 3, "unknown styles: words %u, %u", mustache_word(), beard_word());
+    rec_fill(9);   // the mod's styles: worn
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 1 && beard_word() == 6, "the same styles: words %u, %u", mustache_word(), beard_word());
+    rec_fill(8);   // another list's: nothing worn, though the record's bits are on, and one line says why
+    rec_flags(1, 1);
+    size_t before = strlen(logbuf);
+    loaded();
+    CHECK(mustache_word() == 0 && beard_word() == 0, "other styles: words %u, %u", mustache_word(), beard_word());
+    CHECK(occurrences(logbuf + before, "\n") == 1 && strstr(logbuf + before, "styles 1111111111111111"),
+          "other styles: the log is not one line: %s", logbuf + before);
+    loaded();   // the same record applied again changes nothing
+    settle();
+    const char *now = read_text(side_file);
+    CHECK(now && !strncmp(now, "xcx-facial-hair-sidecar 2\n", 26), "not written as version 2");
+    snprintf(want, sizeof want, "%016llx 2 3 cdf26da00f3223d9\n", ka);
+    CHECK(now && strstr(now, want), "the line of unknown styles did not take the mod's");
+    snprintf(want, sizeof want, "%016llx 4 5 1111111111111111\n", kb);
+    CHECK(now && strstr(now, want), "the line of other styles changed");
+    pick(1, 3);   // a pick replaces it
+    settle();
+    snprintf(want, sizeof want, "%016llx 3 0 cdf26da00f3223d9\n", kb);
+    now = read_text(side_file);
+    CHECK(now && strstr(now, want), "a pick did not replace the line of other styles");
+
+    // a manifest without the styles line: every line is worn, and one line a run says so
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    rec_fill(9);
+    rec_flags(1, 1);
+    loaded();
+    CHECK(mustache_word() == 1 && beard_word() == 6, "no styles line: words %u, %u", mustache_word(), beard_word());
+    manifest("xcx-facial-hair-styles 1\nupper 3\nlower 8\n");
+    CHECK(count(7, 2) == 4, "the manifest was not read again");
+    CHECK(occurrences(logbuf, "has no styles line") == 1, "no styles line: logged %d times", occurrences(logbuf, "has no styles line"));
 }
 
 static void check_full(void) {
@@ -516,6 +614,7 @@ static void check_full(void) {
     rec_fill(9);
     loaded();
     pick(1, 2);
+    settle();
     uint64_t keys[600];
     unsigned st[600][2];
     CHECK(side_lines(keys, st, 600) == 512, "a full file: %d lines", side_lines(keys, st, 600));
@@ -535,6 +634,7 @@ static void check_skip(void) {
     rec_fill(9);
     loaded();
     pick(0, 3);
+    settle();
     uint64_t keys[8];
     unsigned st[8][2];
     CHECK(side_lines(keys, st, 8) == 3 && keys[0] == 1 && keys[1] == 2 && st[1][1] == 8, "lines not ours were kept");
@@ -548,6 +648,8 @@ static void check_left_alone(const char *first, int lines, const char *why) {
     loaded();
     pick(1, 2);
     pick(0, 4);
+    settle();
+    avatar_beard_flush();
     const char *now = read_text(side_file);
     CHECK(now && !strcmp(now, head_text) && writes == 0, "%s: the file was written", why);
     CHECK(strstr(logbuf, "left as it is"), "%s: not logged", why);
@@ -667,9 +769,53 @@ static void check_field(void) {
     CHECK(questions == 4 && comp(C_UA) == UNSET, "no mod: %d questions", questions);
 }
 
+// The picks file is written once a second passed without a change, when the creator is gone and at the exit, once each.
+static void check_write(void) {
+    avatar_up();
+    rec_fill(9);
+    loaded();
+    for (uint32_t i = 1; i <= 4; i++) {   // four picks in half a second, and a slider step
+        pick(0, i);
+        ticks += 6;
+        tick();
+    }
+    ui[UI_RECORD + 0x10]++;
+    loaded();
+    ticks += 30;
+    tick();
+    CHECK(writes == 0, "changes less than a second ago: %d writes", writes);
+    ticks += 30;
+    tick();
+    uint64_t keys[8];
+    unsigned st[8][2];
+    CHECK(writes == 1 && side_lines(keys, st, 8) == 1 && keys[0] == rec_key() && st[0][1] == 4,
+          "a second after the last change: %d writes", writes);
+    settle();
+    avatar_beard_present();
+    avatar_beard_flush();
+    CHECK(writes == 1, "nothing changed: %d writes", writes);
+
+    // the creator closes: the next present writes, the presents while it is up do not
+    pick(1, 2);
+    tick();
+    avatar_beard_present();
+    CHECK(writes == 1, "a present with the creator up wrote the file");
+    ticks += CREATOR_UI_LIVE_TICKS;
+    avatar_beard_present();
+    CHECK(writes == 2 && side_lines(keys, st, 8) == 1 && st[0][0] == 2, "the creator closed: %d writes", writes);
+    avatar_beard_present();
+    CHECK(writes == 2, "a second present after the close wrote again");
+
+    // the game exits with a change not written yet
+    creator_up();
+    pick(1, 3);
+    avatar_beard_flush();
+    CHECK(writes == 3 && side_lines(keys, st, 8) == 1 && st[0][0] == 3, "the exit: %d writes", writes);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|field <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|field|write|styles|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -683,9 +829,12 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "main")) check_main();
     else if (!strcmp(mode, "full")) check_full();
     else if (!strcmp(mode, "skip")) check_skip();
-    else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 2", 3, "another first line");
+    else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 3", 3, "another first line");
     else if (!strcmp(mode, "toolong")) check_left_alone("xcx-facial-hair-sidecar 1", 513, "513 lines");
     else if (!strcmp(mode, "field")) check_field();
+    else if (!strcmp(mode, "write")) check_write();
+    else if (!strcmp(mode, "styles")) check_styles();
+    else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");
     else {
         printf("unknown mode %s\n", mode);
         return 2;

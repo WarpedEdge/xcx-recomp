@@ -66,6 +66,7 @@ static int verbose(void) {
 
 static const uint32_t max_style[2] = {AVATAR_BEARD_MAX_MUSTACHES, AVATAR_BEARD_MAX_BEARDS};
 static uint32_t n_style[2];     // [0] Mustache, [1] Beard: the installed mod's counts, 0 without the mod
+static uint64_t styles_hash;    // the manifest's styles line: which donor is at each style number; 0 without the line
 static uint32_t probed = ~0u;   // romfs_mods_generation() when the manifest was last looked for
 
 #define MANIFEST_NAME "facial-hair-styles.txt"
@@ -74,9 +75,11 @@ static uint32_t probed = ~0u;   // romfs_mods_generation() when the manifest was
 #define MANIFEST_HEAD "chr/fc/fc111002.wimdo"   // a head file of the mod; the manifest sits beside its romfs folder
 #define MANIFEST_TAIL "/romfs/" MANIFEST_HEAD
 
-// The version line and the counts. Every other line (a mesh line of any length, a comment) is skipped. 0, with the
-// reason in *why, when the file can't be used.
-static int manifest_read(const char *path, uint32_t out[2], const char **why) {
+// The version line, the counts and the styles line ("styles <16 hex digits>", the first 8 bytes of the SHA-256 of the
+// donor head names; docs/facial-hair-mod.md, "The manifest"). The version line comes first, after blank lines and
+// comments at most; a file without it is refused. Every other line (a mesh line of any length, a comment) is skipped.
+// 0, with the reason in *why, when the file can't be used.
+static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, const char **why) {
     FILE *f = fopen(path, "r");
     if (!f) {
         *why = "cannot be opened";
@@ -84,28 +87,48 @@ static int manifest_read(const char *path, uint32_t out[2], const char **why) {
     }
     char line[80];
     long got[2] = {0, 0};
-    int ok = 1;
+    int ok = 1, versioned = 0;
     while (ok && fgets(line, sizeof line, f)) {
         size_t n = strlen(line);
-        if (n && line[n - 1] != '\n' && !feof(f)) {   // longer than any line read here
+        int whole = !n || line[n - 1] == '\n' || feof(f);
+        if (!whole) {   // longer than any line read here
             int ch;
             while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+        }
+        char key[32], num[17], extra;
+        if (!versioned) {
+            size_t lead = strspn(line, " \t\r\n");
+            if (whole && (!line[lead] || line[lead] == '#')) continue;   // a blank line or a comment
+            if (!whole || sscanf(line, "%31s %11[0-9] %c", key, num, &extra) != 2 || strcmp(key, MANIFEST_MAGIC)) {
+                *why = "does not start with its version line";
+                ok = 0;
+            } else if (strtol(num, NULL, 10) != MANIFEST_VERSION) {
+                *why = "has a format version this build does not know";
+                ok = 0;
+            }
+            versioned = 1;
             continue;
         }
-        char key[32], num[12], extra;
+        if (!whole) continue;
+        if (sscanf(line, "styles %16[0-9a-f] %c", num, &extra) == 1 && strlen(num) == 16) {
+            *hash = strtoull(num, NULL, 16);
+            continue;
+        }
         if (sscanf(line, "%31s %11[-0-9] %c", key, num, &extra) != 2) continue;
         long v = strtol(num, NULL, 10);
-        if (!strcmp(key, MANIFEST_MAGIC) && v != MANIFEST_VERSION) {
-            *why = "has a format version this build does not know";
-            ok = 0;
-        } else if (!strcmp(key, "upper")) {
+        if (!strcmp(key, "upper")) {
             got[0] = v;
         } else if (!strcmp(key, "lower")) {
             got[1] = v;
         }
     }
+    if (ok && ferror(f)) {
+        *why = "cannot be read";
+        ok = 0;
+    }
     fclose(f);
-    if (!ok) return 0;
+    if (ok && !versioned) *why = "does not start with its version line";
+    if (!ok || !versioned) return 0;
     for (int i = 0; i < 2; i++) {
         long v = got[i] < 0 ? 0 : got[i] > (long)max_style[i] ? (long)max_style[i] : got[i];
         if (v != got[i]) rt_log("avatar beard: %s: %s %ld is limited to %ld", path, i ? "lower" : "upper", got[i], v);
@@ -126,20 +149,28 @@ static int tail_is(const char *s, const char *tail) {   // the file systems' cas
 
 static void manifest_probe(void) {
     uint32_t was[2] = {n_style[0], n_style[1]};
+    uint64_t was_hash = styles_hash;
     n_style[0] = n_style[1] = 0;
+    styles_hash = 0;
     char path[ROMFS_MOD_PATH_CAP];
     const char *why = NULL;
     if (romfs_mod_file(MANIFEST_HEAD, path, sizeof path)) {
         if (tail_is(path, MANIFEST_TAIL)) {
-            strcpy(path + strlen(path) - (sizeof MANIFEST_TAIL - 1), "/" MANIFEST_NAME);   // shorter than what it replaces
-            manifest_read(path, n_style, &why);
+            memcpy(path + strlen(path) - (sizeof MANIFEST_TAIL - 1), "/" MANIFEST_NAME, sizeof "/" MANIFEST_NAME);   // shorter than what it replaces
+            uint64_t hash = 0;
+            if (manifest_read(path, n_style, &hash, &why)) styles_hash = hash;
         } else {
             why = "is not beside a romfs folder";
         }
     }
-    if (n_style[0] == was[0] && n_style[1] == was[1] && !why) return;
+    static int said_no_hash;   // once a run: a mod built before the styles line, or by another tool
+    if (!why && n_style[0] + n_style[1] && !styles_hash && !said_no_hash) {
+        said_no_hash = 1;
+        rt_log("avatar beard: %s has no styles line: saved picks are worn whatever styles they were picked from", MANIFEST_NAME);
+    }
+    if (n_style[0] == was[0] && n_style[1] == was[1] && styles_hash == was_hash && !why) return;
     if (why) rt_log("avatar beard: the head mod's %s %s: the Mustache and Beard grids are the game's", MANIFEST_NAME, why);
-    else if (n_style[0] + n_style[1]) rt_log("avatar beard: %u Mustache and %u Beard styles (%s)", n_style[0], n_style[1], path);
+    else if (n_style[0] + n_style[1]) rt_log("avatar beard: %u Mustache and %u Beard styles, styles %016llx (%s)", n_style[0], n_style[1], (unsigned long long)styles_hash, path);
     else rt_log("avatar beard: no facial hair styles installed: the Mustache and Beard grids are the game's");
 }
 
@@ -155,18 +186,30 @@ static int feature_on(void) {
 
 // ---- the picks file: <profile>/facial-hair.txt
 //
-// The first line is SIDE_HEAD, then one line "<record key, 16 hex digits> <Mustache style> <Beard style>" per avatar,
-// the line used the longest time ago first. A file this build can't read whole (another first line, more lines than
-// SIDE_MAX) is left as it is: nothing is written to it for the rest of the run.
+// The first line is SIDE_HEAD, then one line "<record key> <Mustache style> <Beard style> <styles>" per avatar, the line
+// used the longest time ago first. The key and the styles are 16 hex digits; the styles are the manifest's styles line
+// when the picks were made (0: not known). A version 1 file (SIDE_HEAD_1, lines without the styles) is read as lines of
+// unknown styles and written as version 2. A line whose styles are another list than the installed mod's keeps its
+// picks, and the avatar wears nothing until the player picks again. A file this build can't read whole (another first
+// line, more lines than SIDE_MAX, a read error) is left as it is: nothing is written to it for the rest of the run.
+//
+// Changes go to the table, and the file is written once nothing changed for SIDE_IDLE ticks (the creator's update),
+// when the creator closes (avatar_beard_present, each present) and when the game exits (avatar_beard_flush). A line the
+// file may have is never renamed: a saved game can hold that record. An edit of it adds a line, and SIDE_MAX bounds the
+// file; only a line this visit added and that was not written since (a slider dragged) is renamed.
 #define SIDE_NAME "facial-hair.txt"
-#define SIDE_HEAD "xcx-facial-hair-sidecar 1"
+#define SIDE_HEAD "xcx-facial-hair-sidecar 2"
+#define SIDE_HEAD_1 "xcx-facial-hair-sidecar 1"
 #define SIDE_MAX 512
-typedef struct { uint64_t key; uint8_t st[2]; } SideLine;
+#define SIDE_IDLE 60          // ticks (60 Hz) without a change before the file is written
+typedef struct { uint64_t key, styles; uint8_t st[2], written; } SideLine;   // written: the file may have the line
 static SideLine side[SIDE_MAX];
 static int side_n;
 static enum { SIDE_UNREAD, SIDE_READ, SIDE_REFUSED } side_state;
-static PlatMutex side_lock = PLAT_MUTEX_INIT;   // held by the creator's hooks and the field's read: they run on two threads
-static uint64_t own_key;   // the line this creator visit added or renamed last: an edit of that record renames it
+static uint64_t own_key;      // the line this creator visit added or renamed last: an edit of that record may rename it
+static PlatMutex side_lock;   // the table: the creator's thread changes it, a present or the exit writes it
+static int side_dirty;        // atomic: the table has changes the file does not have
+static uint64_t side_changed; // frame_step_ticks() of the last change (the creator's thread alone)
 
 static int side_path(char *out, size_t cap) {
     const char *dir = rt_config()->profile;
@@ -177,6 +220,22 @@ static void side_refuse(const char *path, const char *why) {
     side_state = SIDE_REFUSED;
     side_n = 0;
     rt_log("avatar beard: %s %s: it is left as it is, and the picks of this run are not kept", path, why);
+}
+
+// One line of ours: "<key> <Mustache style> <Beard style>", then the styles (16 hex digits) or nothing (version 1).
+static int side_parse(const char *line, unsigned long long *k, unsigned *a, unsigned *b, unsigned long long *h) {
+    int n = 0;
+    if (sscanf(line, "%16llx %u %u%n", k, a, b, &n) != 3) return 0;
+    const char *p = line + n + strspn(line + n, " \t");
+    *h = 0;
+    size_t d = strspn(p, "0123456789abcdef");
+    if (d == 16) {
+        *h = strtoull(p, NULL, 16);
+        p += d;
+    } else if (d) {
+        return 0;
+    }
+    return !p[strspn(p, " \t\r\n")];
 }
 
 static void side_load(void) {
@@ -190,9 +249,11 @@ static void side_load(void) {
         return;
     }
     char line[64];
-    if (!fgets(line, sizeof line, f) || strcspn(line, "\r\n") != sizeof SIDE_HEAD - 1 || strncmp(line, SIDE_HEAD, sizeof SIDE_HEAD - 1)) {
+    if (fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0;
+    else line[0] = 0;
+    if (strcmp(line, SIDE_HEAD) && strcmp(line, SIDE_HEAD_1)) {
         fclose(f);
-        side_refuse(path, "does not start with \"" SIDE_HEAD "\"");
+        side_refuse(path, "does not start with \"" SIDE_HEAD "\" or \"" SIDE_HEAD_1 "\"");
         return;
     }
     int skipped = 0;
@@ -204,10 +265,9 @@ static void side_load(void) {
             skipped++;
             continue;
         }
-        unsigned long long k;
+        unsigned long long k, h;
         unsigned a, b;
-        char extra;
-        if (sscanf(line, "%16llx %u %u %c", &k, &a, &b, &extra) != 3 || a > max_style[0] || b > max_style[1]) {
+        if (!side_parse(line, &k, &a, &b, &h) || a > max_style[0] || b > max_style[1]) {
             skipped += strspn(line, " \t\r\n") != n;   // blank lines are not counted
             continue;
         }
@@ -216,20 +276,49 @@ static void side_load(void) {
             side_refuse(path, "has more lines than this build keeps");
             return;
         }
-        side[side_n++] = (SideLine){k, {(uint8_t)a, (uint8_t)b}};
+        side[side_n++] = (SideLine){k, h, {(uint8_t)a, (uint8_t)b}, 1};
+    }
+    if (ferror(f)) {   // a read error partway: the lines after it are not known, so the file is not ours to rewrite
+        fclose(f);
+        side_refuse(path, "cannot be read");
+        return;
     }
     fclose(f);
     rt_log("avatar beard: %d lines read from %s%s", side_n, path, skipped ? " (some lines were not ours and are dropped at the next write)" : "");
 }
 
+// Under side_lock. Every line counts as written afterwards, also when the write failed: the file may have it.
 static void side_save(void) {
     char path[ROMFS_MOD_PATH_CAP];
     if (side_state != SIDE_READ || !side_path(path, sizeof path)) return;
-    static char buf[sizeof SIDE_HEAD + SIDE_MAX * 24];   // a line is at most 16 + 1 + 1 + 1 + 1 + 1 characters
+    static char buf[sizeof SIDE_HEAD + SIDE_MAX * 40];   // a line is at most 16 + 1 + 1 + 1 + 1 + 1 + 16 + 1 characters
     int n = snprintf(buf, sizeof buf, SIDE_HEAD "\n");
-    for (int i = 0; i < side_n; i++)
-        n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u\n", (unsigned long long)side[i].key, side[i].st[0], side[i].st[1]);
+    for (int i = 0; i < side_n; i++) {
+        n += snprintf(buf + n, sizeof buf - (size_t)n, "%016llx %u %u %016llx\n", (unsigned long long)side[i].key, side[i].st[0],
+                      side[i].st[1], (unsigned long long)side[i].styles);
+        side[i].written = 1;
+    }
     if (!plat_file_write_atomic(path, buf, (size_t)n)) rt_log("avatar beard: cannot write %s", path);
+}
+
+// The table changed (under side_lock, on the creator's thread): the file is written once it stays so for SIDE_IDLE.
+static void side_mark(void) {
+    side_changed = frame_step_ticks();
+    __atomic_store_n(&side_dirty, 1, __ATOMIC_RELEASE);
+}
+
+static void side_flush(void) {
+    plat_mutex_lock(&side_lock);
+    if (__atomic_exchange_n(&side_dirty, 0, __ATOMIC_ACQ_REL)) side_save();
+    plat_mutex_unlock(&side_lock);
+}
+
+void avatar_beard_present(void) {
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE) && !creator_ui()) side_flush();
+}
+
+void avatar_beard_flush(void) {
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE)) side_flush();
 }
 
 static int side_find(uint64_t key) {
@@ -239,6 +328,9 @@ static int side_find(uint64_t key) {
     return -1;
 }
 
+// Line i's picks were made from another list of styles than the installed mod's (both known).
+static int side_stale(int i) { return side[i].styles && styles_hash && side[i].styles != styles_hash; }
+
 // Line i is the one used last now: it moves to the end. Its new index.
 static int side_touch(int i) {
     SideLine l = side[i];
@@ -247,14 +339,16 @@ static int side_touch(int i) {
     return side_n - 1;
 }
 
-// The picks of the record key. prev is the record loaded before it: when key is an edit of prev (a slider step, a
-// colour) and prev's line is one this visit added, that line is renamed to key, so editing an avatar keeps one line.
-// A line the file had before this visit (a saved avatar's) is never renamed.
-static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev) {
+// The picks of the record key (under side_lock), from the installed mod's list of styles. prev is the record loaded
+// before it: when key is an edit of prev (a slider step, a colour) and prev's line is one this visit added and the file
+// does not have yet, that line is renamed to key, so a slider drag keeps one line. Any other edit adds a line: a line
+// the file may have is never renamed. A line of another list of styles (side_stale) changes only with a pick.
+static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev, int pick) {
     int i = side_find(key);
-    if (side_state != SIDE_READ) return;
-    int changed = 0;
-    if (i < 0 && prev && prev == own_key && (i = side_find(prev)) >= 0) {
+    if (side_state != SIDE_READ || (i >= 0 && !pick && side_stale(i))) return;
+    int changed = 0, j;
+    if (i < 0 && prev && prev == own_key && (j = side_find(prev)) >= 0 && !side[j].written) {
+        i = j;
         side[i].key = key;
         own_key = key;
         changed = 1;
@@ -267,16 +361,17 @@ static void side_put(uint64_t key, unsigned up, unsigned low, uint64_t prev) {
             side_n--;
         }
         i = side_n++;
-        side[i] = (SideLine){key, {0, 0}};
+        side[i] = (SideLine){key, styles_hash, {0, 0}, 0};
         own_key = key;
         changed = 1;
     }
-    changed |= side[i].st[0] != up || side[i].st[1] != low;
+    changed |= side[i].st[0] != up || side[i].st[1] != low || side[i].styles != styles_hash;
     side[i].st[0] = (uint8_t)up;
     side[i].st[1] = (uint8_t)low;
+    side[i].styles = styles_hash;
     side_touch(i);
     if (!changed) return;
-    side_save();
+    side_mark();
     if (verbose()) rt_log("avatar beard: %s %016llx -> Mustache %u, Beard %u (%d lines)", SIDE_NAME, (unsigned long long)key, up, low, side_n);
 }
 
@@ -301,7 +396,11 @@ static int preset_pending = 1;           // the base selection was up and no ava
                                          // that differs from the base's is the preset the player chose
 static uint64_t last_key;                // the key of the record loaded last
 static uint64_t styled_ctl;              // the model controller of the creator's avatar, noted by the update
-static __thread uint64_t cur_ctl;        // the controller whose facial-hair loop runs on this thread
+static __thread uint64_t cur_ctl;        // the controller whose facial-hair loop runs on this thread: set at each loop's
+                                         // entry and never cleared, since the loop's exit has no hook (that needs another
+                                         // verified site in recomp/avatar_beard.py). A facial-hair component set outside a
+                                         // loop on this thread counts as the last loop's controller's, which is styled as
+                                         // the creator's avatar only while the creator is up (creator_ui).
 
 static uint32_t face_of(uint64_t ui) { return LD32(ui + CREATOR_UI_FACE); }
 static uint32_t eff(int i) { return hov[i] >= 0 ? (uint32_t)hov[i] : st[i]; }   // what the avatar draws: the cursor's, else the pick
@@ -336,13 +435,16 @@ static void pick(uint64_t ui, int upper, uint32_t index) {
     st[i] = index <= n_style[i] ? index : 0;
     rt_log("avatar beard: %s item %u picked", upper ? "Mustache" : "Beard", st[i]);
     uint64_t key = record_key(ui + UI_RECORD);
-    side_put(key, st[0], st[1], last_key);
+    plat_mutex_lock(&side_lock);
+    side_put(key, st[0], st[1], last_key, 1);
+    plat_mutex_unlock(&side_lock);
     last_key = key;
 }
 
 static void loaded(uint64_t ui, uint64_t rec) {
     uint32_t face = face_of(ui);
     if (!feature_on() || face >= MALE_FACES) return;
+    plat_mutex_lock(&side_lock);
     uint8_t flags = (uint8_t)LD8(rec + RECORD_FLAGS);
     uint8_t cur[RECORD_BYTES];
     for (int i = 0; i < RECORD_BYTES; i++) cur[i] = (uint8_t)LD8(rec + i);
@@ -361,9 +463,22 @@ static void loaded(uint64_t ui, uint64_t rec) {
     int fresh = !have_rec || (diff > EDIT_BYTES && !hovering);
     int k = fresh && !preset ? side_find(key) : -1;
     uint8_t known[2] = {0, 0};
+    int stale = 0;   // the saved avatar's picks are from another list of styles: kept, and nothing is worn
     if (k >= 0) {
-        memcpy(known, side[side_touch(k)].st, sizeof known);
-        if (k != side_n - 1) side_save();   // the file keeps the order lines are dropped in
+        int last = side_touch(k);
+        stale = side_stale(last);
+        if (stale) {
+            rt_log("avatar beard: record %016llx loaded: its picks were made from styles %016llx, the mod has %016llx: they "
+                   "stay in %s, and the avatar wears none until a style is picked", (unsigned long long)key,
+                   (unsigned long long)side[last].styles, (unsigned long long)styles_hash, SIDE_NAME);
+        } else {
+            memcpy(known, side[last].st, sizeof known);
+            if (!side[last].styles && styles_hash) {   // a line of unknown styles is the installed mod's from now on
+                side[last].styles = styles_hash;
+                side_mark();
+            }
+        }
+        if (k != last) side_mark();   // the file keeps the order lines are dropped in
         own_key = 0;
     }
     if (fresh && diff > EDIT_BYTES && tab >= 3) preset_pending = 0;
@@ -371,8 +486,8 @@ static void loaded(uint64_t ui, uint64_t rec) {
     uint64_t prev = last_key;
     if (fresh) {
         for (int i = 0; i < 2; i++) st[i] = k >= 0 ? known[i] : keep ? st[i] : 0;
-        if (keep) side_put(key, st[0], st[1], 0);
-        if (verbose() || k >= 0)
+        if (keep) side_put(key, st[0], st[1], 0, 0);
+        if (verbose() || (k >= 0 && !stale))
             rt_log("avatar beard: record %016llx loaded (%d bytes differ): %s, Mustache %u, Beard %u", (unsigned long long)key, diff,
                    k >= 0 ? "its picks were kept" : keep ? "the same avatar" : "a preset", st[0], st[1]);
     }
@@ -382,13 +497,14 @@ static void loaded(uint64_t ui, uint64_t rec) {
     for (int i = 0; i < 2; i++) {
         int on = flags >> (5 + i) & 1;
         if (!on && !hovering) st[i] = 0;
-        else if (on && !st[i] && !hovering && fresh) st[i] = known[i] ? known[i] : native_style(face, i);   // "on" with no style yet
+        else if (on && !st[i] && !hovering && fresh && !stale) st[i] = known[i] ? known[i] : native_style(face, i);   // "on" with no style yet
         if (st[i] > n_style[i]) st[i] = n_style[i];
         if (!hovering) ST32(ui + (i ? UI_BEARD : UI_MUSTACHE), st[i]);
     }
-    if (!hovering && !fresh) side_put(key, st[0], st[1], prev);
+    if (!hovering && !fresh) side_put(key, st[0], st[1], prev, 0);
     if (verbose())
         rt_log("avatar beard: record %016llx flags %#x, fresh %d, hovering %d -> Mustache %u, Beard %u", (unsigned long long)key, flags, fresh, hovering, st[0], st[1]);
+    plat_mutex_unlock(&side_lock);
 }
 
 void avatar_beard_pick(uint64_t ui, int upper, uint32_t index) {
@@ -553,7 +669,7 @@ static uint32_t cat_kind(uint64_t ui) {   // the kind of the category under the 
     if (!w) return 0;
     uint64_t b = LD64(w + 0x498), e = LD64(w + 0x4a0);
     uint32_t idx = LD32(ui + UI_CATEGORY);
-    if (e <= b || (e - b) % 36 || (uint64_t)(idx + 1) * 36 > e - b) return 0;
+    if (e <= b || (e - b) % 36 || ((uint64_t)idx + 1) * 36 > e - b) return 0;   // idx + 1 in 64 bits: 0xffffffff is past the list
     return LD16(b + (uint64_t)idx * 36 + 0xa);
 }
 
@@ -563,7 +679,9 @@ static int grid_items(uint64_t g) {
 }
 
 void avatar_beard_tick(uint64_t ui) {
-    if (!ui || !feature_on()) return;
+    if (!ui) return;
+    if (__atomic_load_n(&side_dirty, __ATOMIC_ACQUIRE) && frame_step_ticks() - side_changed >= SIDE_IDLE) side_flush();
+    if (!feature_on()) return;
     uint32_t tab = LD16(ui + UI_TAB);
     if (tab < 3) {   // back at the gender or base selection: the picks belonged to the avatar that was left
         if (st[0] || st[1] || have_rec) rt_log("avatar beard: back at the base selection: the picks are cleared");
@@ -614,7 +732,8 @@ void avatar_beard_tick(uint64_t ui) {
     if (eff(0) != shown[0] || eff(1) != shown[1]) {
         shown[0] = eff(0);
         shown[1] = eff(1);
-        if (styled_ctl) ST32(styled_ctl + CTL_DIRTY, LD32(styled_ctl + CTL_DIRTY) | 4);
+        // one atomic or: the game's own threads set and clear the controller's other dirty bits
+        if (styled_ctl) __atomic_fetch_or((uint32_t *)(uintptr_t)(styled_ctl + CTL_DIRTY), 4u, __ATOMIC_RELAXED);
         if (verbose()) rt_log("avatar beard: the avatar draws Mustache %u, Beard %u (picked %u, %u; cursor %d, %d)", shown[0], shown[1], st[0], st[1], hov[0], hov[1]);
     }
 }

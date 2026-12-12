@@ -36,16 +36,21 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 
 ## The picks file
 
-`<profile>/facial-hair.txt`. The first line is `xcx-facial-hair-sidecar 1`, then one line `<key> <Mustache style> <Beard style>` per avatar, the line used the longest time ago first. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits.
+`<profile>/facial-hair.txt`. The first line is `xcx-facial-hair-sidecar 2`, then one line `<key> <Mustache style> <Beard style> <styles>` per avatar, the line used the longest time ago first. The key is an FNV-1a hash of the avatar record (the `0x94` bytes at `UI+0xac`) without the two on/off bits. The styles are the `styles` line of the mod's manifest when the picks were made ([facial-hair-mod.md](facial-hair-mod.md), "The manifest"); both are 16 hex digits, and styles of `0000000000000000` are not known.
 
-- It is written when a pick changes, when an edit renames the line this visit added, and when loading a saved avatar moves its line last. An edit renames only a line this visit added; a line the file had before (a saved avatar's) is never renamed.
+- A file that starts with `xcx-facial-hair-sidecar 1` (from earlier builds: lines without the styles) is read as lines of unknown styles and written as version 2.
+- A saved avatar whose line has other styles than the installed mod's keeps its line as it is and wears no style until the player picks one, which replaces the line. One log line says so. A line of unknown styles is worn, and takes the installed mod's styles.
+- A manifest without the `styles` line (a mod built before it) makes every line count as the mod's, with one log line a run.
+
+- A change (a pick, an edit of an avatar that wears a style, a saved avatar's line moved last) is written once a second passed without another (60 ticks, checked by the creator's update), when the creator closes (the first present after it is gone) and when the game exits (the window closed, the game's own exit, the end of a `--seconds` run).
+- A line the file has is never renamed, since a saved game can hold the record it is for: an edit of that avatar adds a line, and the 512-line limit bounds the file. Only a line this visit added and that is not written yet takes the edit's key, so a slider dragged in one go leaves one line.
 - It holds at most 512 lines. A new line beyond that drops the one used the longest time ago, with a log line.
-- A file this build cannot read whole is left as it is, and the picks of that run are not kept (one log line): another first line, more than 512 lines, or a file that exists but cannot be read. Lines that are not ours (another shape, a style above the limits) are skipped and dropped at the next write.
-- Limits: two avatars whose records differ only in the two bits share a line. An avatar saved from the creator's save list and then edited in the same visit keeps its old line and gets a new one when a style is picked again.
+- A file this build cannot read whole is left as it is, and the picks of that run are not kept (one log line): another first line, more than 512 lines, a file that exists but cannot be opened, or a read that fails partway. Lines that are not ours (another shape, a style above the limits) are skipped and dropped at the next write.
+- Limits: two avatars whose records differ only in the two bits share a line. An avatar saved from the creator's save list less than a second after a pick, and edited before that pick is written, loses its line to the edit's key.
 
 ## The field
 
-The game keeps the player's avatar record in its game data object (the pointer at `main+0x1DC1408`, the one `runtime/mod_state.c` reads), `0xf8` bytes in, in the `0x94` byte layout the creator edits. Its key finds the line the creator wrote, so the field needs no file of its own. `runtime/avatar_beard.c` reads that record at most once every 30 ticks while facial-hair loops run, and only while the picks file has a style for it does it ask which model is the player's.
+The game keeps the player's avatar record in its game data object (the pointer at `main+0x1DC1408`, the one `runtime/mod_state.c` reads), `0xf8` bytes in, in the `0x94` byte layout the creator edits. Its key finds the line the creator wrote, so the field needs no file of its own. The field reads the picks table in memory under the lock the creator's hooks change it under, so it sees a pick before the file has it (the file is written a second after the last change), and never half a line. `runtime/avatar_beard.c` reads that record at most once every 30 ticks while facial-hair loops run, and only while the picks file has a style for it does it ask which model is the player's.
 
 Which model is the player's is `runtime/player_model.c` (`player_model_is_players`), the one place that answers it:
 
@@ -80,12 +85,15 @@ Limits: the dirty bit cannot rerun the facial-hair loop from inside it, so a mod
 | Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store |
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
-| Pick handler, record loader | once per pick or apply | a record hash; a file write only when something changed |
+| Pick handler, record loader | once per pick or apply | a record hash; no file access |
 | Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (200 to 370 µs) unless the model was found not known in the last 100 ms |
-| Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: one atomic load and a compare. With it: about twenty loads, no file access |
+| Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |
+| Each present (`runtime/boot.c` `rt_frame_presented` calls `avatar_beard_present`) | every frame | one atomic load; the picks file's write once, at the first present after the creator closed with a change not written |
 
 The manifest is read once at start and again only when the enabled mods change (`romfs_mods_generation`).
 
 ## A mod without the hooks
 
-The numbered components start visible, so the head mod on a build without these hooks would show every style at once on every male head. `runtime/romfs_mods.c` leaves a mod folder that holds `facial-hair-styles.txt` out of the enabled mods on such a build and logs `... is a facial hair head mod, and this build has no facial hair hooks: left out`. The build knows it has the hooks from `avatar_beard_config.h`, which `gen.py` writes next to the generated code (`AVATAR_BEARD_HOOKS`: 1 with `--avatar-hair-hook` on the verified 2.0.0 `main`). When the flag is given but the lift leaves `main` out or `main` is not the verified 2.0.0 one, `gen.py` writes 0 and prints why.
+The numbered components start visible, so the head mod on a build without these hooks would show every style at once on every male head. On such a build `runtime/romfs_mods.c` keeps a mod folder that holds `facial-hair-styles.txt` in the enabled list but does not serve its files: `romfs_mod_declines` and `romfs_mod_file` leave them to the game's archive, so the game reads its own heads, and the other mods' files are served as usual. The log says `... is a facial hair head mod, and this build has no facial hair hooks: the game reads its own heads`.
+
+The build says whether it has the hooks through `avatar_beard_hooks_built()`. The runtime library is built before any game is lifted (`tools/build_game.py --make-runtime-lib`), so `romfs_mods.c` holds only a weak copy that returns 0. `gen.py` adds a copy that returns 1 to `main_table.c` when it lifts the verified 2.0.0 `main` with `--avatar-hair-hook` (`recomp/avatar_beard.py`, `TABLE_TEXT`). The install step compiles that file next to the generated code, and the linker takes it over the weak one. When the flag is given but `main` is not the verified 2.0.0 one, `gen.py` leaves the function out and prints why. A lift whose `--modules` leaves out `main` keeps the `main_table.c` of the last lift of `main`.
