@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "avatar_beard.h"
 #include "avatar_hair.h"
 #include "cfg.h"
 #include "creator_ui.h"
@@ -20,6 +21,8 @@ const char *cfg_get(const char *name) { return getenv(name); }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 static int ui_page_gone;   // the page of the UI object's state word is given back (the creator closed)
+// runtime/creator_ui.c hands each update to runtime/avatar_beard.c too (tests/avatar_beard_check.c covers it).
+void avatar_beard_tick(uint64_t ui) { (void)ui; }
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)

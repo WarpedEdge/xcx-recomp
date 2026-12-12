@@ -6,6 +6,7 @@
 // is freed when the creator closes, so outside the creator they read nothing. The first creator_ui() that finds the
 // creator gone drops the object, so nothing keeps the freed address and the next creator is noted (and logged) as new.
 #include "creator_ui.h"
+#include "avatar_beard.h"
 #include "host.h"
 #include "platform/platform.h"
 
@@ -18,7 +19,10 @@ void creator_ui_seen(uint64_t ui) {
     if (__atomic_exchange_n(&ui_obj, ui, __ATOMIC_RELAXED) != ui) rt_log("creator: UI object %#llx", (unsigned long long)ui);
 }
 
-void creator_ui_tick(Cpu *c) { creator_ui_seen(c->x[0]); }
+void creator_ui_tick(Cpu *c) {
+    creator_ui_seen(c->x[0]);
+    avatar_beard_tick(c->x[0]);
+}
 
 // The question's state word, read only while its page is committed: the object is freed when the creator closes. The
 // page check is a system call on Windows, so the answer is kept for the tick it was worked out in.

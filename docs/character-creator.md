@@ -1,6 +1,6 @@
 # Character creator: hairstyles
 
-How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle of both genders is listed on every face, and a hair cut for the other gender is fitted to the wearer's head. [game-data-tables.md](game-data-tables.md) explains how the game's tables are read. Offsets are for the 2.0.0 `main`.
+How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: every hairstyle of both genders is listed on every face, and a hair cut for the other gender is fitted to the wearer's head. [game-data-tables.md](game-data-tables.md) explains how the game's tables are read. The Mustache and Beard rows are in [character-creator-beards.md](character-creator-beards.md). Offsets are for the 2.0.0 `main`.
 
 ## How the game builds the list
 
