@@ -8,6 +8,12 @@
 // ended by an empty string) for the path operation on path (a guest string): a list holding just that path when an
 // enabled mod has a file for it, so the game opens rom:/<path> instead; else list unchanged.
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path);
+// Another part of the runtime's claims on those lookups: claims(key) (the path as the lookup has it: lowercase, no
+// mount) returns 1 for a path the game should open through rom:/ although no mod has it, because that part serves it
+// (runtime/region_layout.c, set by runtime/regions.c when the first mod region appears; runtime/minimap_tiles.c, set
+// at boot; runtime/creator_layout.c, set by creator_layout_want; runtime/collect_sheets.c, set at boot). Any number of
+// parts; adding one already there does nothing.
+void romfs_mods_claim_also(int (*claims)(const char *key));
 
 // The room fs_host.c's open_file gives romfs_mod_file's path (its PATH_CAP): a data table is claimed only when the
 // file served for it fits, so a claimed path is always one the open can take.
@@ -17,6 +23,20 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path);
 // 0 when none, or when the path doesn't fit in cap.
 int romfs_mod_file(const char *path, char *out, size_t cap);
 
+// The scene, from the files the game loads (runtime/mod_state.c reads it): 1 when the title screen's files (ev/title/)
+// came after the world's last (gimmick/world_info.bin, map/mapcoli/); and how many times the world loaded after the
+// title.
+int romfs_mods_at_title(void);
+uint32_t romfs_mods_world_loads(void);
+int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the title and before either
+uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
+// A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
+void romfs_mods_load_started(void);
+// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes); how
+// many. A generation bumped whenever the list changed or a mod was updated in place.
+#define ROMFS_MODS_MAX 32
+int romfs_mods_enabled(char (*ids)[65], int cap);
+uint32_t romfs_mods_generation(void);
 // The mods folder (XCX_MOD_DIR, else "mods" beside xcx.exe); NULL when there is none.
 const char *romfs_mods_dir(void);
 // Rebuilds the file map at the next lookup, for a mod whose files changed (an update) while its id stayed listed.

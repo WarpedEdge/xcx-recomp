@@ -29,6 +29,16 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly);
 // y down) and the sticks the game sees after XCX_STICK_DEADZONE_* and XCX_STICK_CENTER_* (lx, ly, rx, ry, up +y).
 // 0 and zeros without a connected gamepad. Any thread.
 int input_pad_sticks(int16_t raw[4], int32_t shaped[4]);
+// Test hooks (test_hooks.h): XCX_FAKE_PAD's raw sticks from now on (lx, ly, rx, ry, y down; ends a wobble), and one axis (0..3, -1 none)
+// alternating by +-amp every 3 frames on top of them. For ui/menu.cpp's test plan (XCX_MENU_TEST_CAL). Any thread.
+void input_fake_pad_set(const int16_t ax[4]);
+void input_fake_pad_wobble(int axis, int amp);
+void input_fake_pad_plug(int on);   // 0 unplugs the fake pad, 1 plugs it back in
+int input_fake_pad_on(void);        // 1 while XCX_FAKE_PAD's virtual gamepad stands in for the controllers
+// Switch button `bit` (B_*) down (1) or up on the fake pad, through the physical button the layout and binds map
+// to it; the PAD_* used, 0 if none (no fake pad, or nothing gives that button). Any thread.
+int input_fake_pad_button(int bit, int down);
+int input_script_done(void);   // 1 once XCX_INPUT_SCRIPT has no untimed press left (or no script)
 // The gamepad layout in effect (PAD_LAYOUT_*, input_map.h; XCX_PAD_LAYOUT, live); -1 without a gamepad. Any thread.
 int input_pad_layout(void);
 // The label on a face button of the open gamepad (input_map.h PAD_SOUTH..PAD_NORTH, as SDL reports it); PAD_LABEL_NONE for another
@@ -48,6 +58,8 @@ int input_capture(int reset, int *id);
 uint32_t input_key_char(int key);
 // F8, the flight recorder's key (no KEY_ id), held while the game window is in front.
 int input_flight_key(void);
+// Ctrl+F12, the frame dump's capture key (vk_dump.c, XCX_DUMP_HOTKEY), held while the game window is in front.
+int input_dump_key(void);
 
 // Mouse camera and cursor (input_win.c, Win32 window thread). The window procedure calls input_window_msg first for raw
 // mouse input, cursor hiding and confinement; it returns 1 with *res set when the message is handled. input_cursor_suspend(1)

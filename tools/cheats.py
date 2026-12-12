@@ -38,10 +38,21 @@ hash: the same over the cheat's words, so the runtime sees an edited cheat that 
   unsupported <note> says why
   combo      not a cheat: a combination set of code cheats of one file that replace the same instruction (combine()),
              on while all of them are; its name hash is the set's, <note> the members' name hashes
+  clash      not a cheat: two code cheats (of any files) that replace the same instruction where nothing that runs with
+             both on does what both do (clashes()), so only one of them can act; the runtime makes them one choice. Its
+             name hash is FNV-1a 32 of "<key>+<key>", <note> the two cheats' name hashes, in patch file order
 A code cheat that calls or jumps into a code cave it writes (words where main has zeros) gets the cave's body inlined
 at the call site (an adrp in it encoded again for the site); a conditional skip of one store in the body (cbz wN, +8; str wN, ...) is dropped. Branches inside
 the cave stay branches inside the inlined body (`<word>@<index>` words, recomp/patches.py), and a b or bl out of the
 cave as its last word is encoded again for the site.
+
+A cave that adds a constant from a literal load to a stored float (ldr sA, [xB, #o]; ldr sC, <label>; fadd sA, sA,
+sC; str sA, [xB, #o]: Moon Jump adds 3.0 to the leader's height) is taken to step once per 30 fps frame, as cheats
+written for the console do: the code such a cheat hooks runs a fixed number of times a frame, so above 30 fps it would
+push faster. Its constant is multiplied by the patch page's +0x4c, 30 / frame rate (1.0 outside the 60 fps mode,
+runtime/frame_rate.c), with the two registers it borrows saved on the stack around the load (pace_words()), so it pushes
+at the console's pace at any frame rate. The shape alone decides: a cave of this shape on code that runs once per event
+rather than per frame would be scaled too.
 
 Standard library and recomp/ only.
 """
@@ -53,6 +64,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recomp'))
 import flags  # noqa: E402
+import hook_checks  # noqa: E402
 from lifter import Lifter  # noqa: E402
 from nso import Nso  # noqa: E402
 
@@ -164,6 +176,106 @@ def ops(words):
             raise ValueError(f'opcode {w:08X} is cut short')
         out.append((t, words[i:i + n]))
         i += n
+    return out
+
+
+def _nib(w, i):
+    return (w >> (28 - 4 * i)) & 0xF
+
+
+def _regs(t, w):
+    """(read, written): the registers an opcode of runtime/cheat_vm.c run_one reads (as a value, an address or an
+    offset) and writes."""
+    n = [_nib(w, i) for i in range(8)]
+    if t == 0:
+        return {n[3]}, set()   # the offset register, added to every store's address
+    if t == 1:
+        return ({n[5]} if n[4] else set()), set()
+    if t == 3:
+        return (set(), {n[3]}) if (w >> 24) & 0xF == 0 else ({n[3]}, {n[3]})
+    if t == 4:
+        return set(), {n[3]}
+    if t == 5:
+        return ({n[3]} if n[4] == 1 else {n[5]} if n[4] in (2, 3) else set()), {n[3]}
+    if t == 6:
+        return {n[3]} | ({n[6]} if n[5] else set()), ({n[3]} if n[4] else set())
+    if t == 7:
+        return {n[3]}, {n[3]}
+    if t == 9:
+        right = set() if n[5] or n[2] in (7, 9) else {n[6]}   # 7 (not) and 9 (move) ignore the right operand
+        return {n[4]} | right, {n[3]}
+    if t == 0xA:   # store_addr: form 4 takes no base register (it still steps when n4 says so)
+        base = {n[3]} if n[5] != 4 or n[4] else set()
+        return {n[2]} | base | ({n[6]} if n[5] == 1 else set()), ({n[3]} if n[4] else set())
+    if t == 0xC0:
+        x = n[5]
+        return {n[4]} | ({n[6]} if x == 5 else {n[7]} if x == 1 else {n[6]} if x == 2 else
+                         {n[6], n[7]} if x == 3 else set()), set()
+    if t == 0xC1:
+        return ({n[5]} if n[6] == 1 else set()), ({n[3]} if n[6] in (0, 3) else set())
+    if t == 0xC2:
+        mask = {i for i in range(16) if w >> i & 1}
+        return (mask if n[2] == 1 else set()), (mask if n[2] in (0, 3) else set())
+    if t == 0xC3:
+        i = w >> 4 & 0xFF
+        return ({w & 0xF} if i >= 0x80 else set()), ({w & 0xF} if i < 0x80 else set())
+    if t == 0xFFF:
+        x = n[5]
+        return ({n[6]} if x in (2, 3, 4) else set()) | ({n[7]} if x in (1, 3) else set()), set()
+    return set(), set()
+
+
+def _clears(t, words):
+    """The registers an opcode sets to 0 whatever they held: 400R0000 00000000 00000000, and C1 and C2 in their clear
+    form."""
+    w = words[0]
+    if t == 4 and words[1] == 0 and words[2] == 0:
+        return {_nib(w, 3)}
+    if t == 0xC1 and _nib(w, 6) == 3:
+        return {_nib(w, 3)}
+    if t == 0xC2 and _nib(w, 2) == 3:
+        return {i for i in range(16) if w >> i & 1}
+    return set()
+
+
+def register_leaks(cheats):
+    """[(earlier, later, register)]: a register a cheat can leave set that a later cheat of the same file reads before
+    it writes it. The cheats of one file share registers within a run (runtime/cheat_vm.c cheat_run, 12 a second: the
+    registers start at 0, then the master codes run, then the switched-on cheats in file order), and an opcode 0 adds
+    its offset register to the address: a code write (04000000 ...) after a cheat that left r0 set goes to the wrong
+    address and does nothing (Max Funds before Hover, #243). A cheat leaves a register set unless an unconditional
+    opcode at its top level clears it after its last write. A later cheat's own write covers the reads after it in the
+    same conditional block and the blocks inside it, not those after the block ends or in its Else. Any cheat may be
+    on, so every earlier one counts. Not followed: values kept in the saved registers or statics (C1, C2, C3) and
+    handed to a later cheat that way, and a loop counter, which a finished loop leaves at 0 but this counts as set."""
+    order = [c for c in cheats if c.master] + [c for c in cheats if not c.master]
+    left, out, found = {}, [], set()   # left: register -> the earliest cheat that can leave it set
+    for c in order:
+        try:
+            os_ = ops(c.words)
+        except ValueError:
+            continue
+        # written: the registers this cheat wrote on every way to here; entry: the set each open block started with
+        written, entry, dirty = set(), [], set()
+        for t, words in os_:
+            read, wrote = _regs(t, words[0])
+            for r in sorted(read - written):
+                if r in left and (c.key, r) not in found:   # one finding per register and cheat
+                    found.add((c.key, r))
+                    out.append((left[r], c, r))
+            written |= wrote
+            dirty |= wrote
+            if not entry:
+                dirty -= _clears(t, words)
+            if t in (1, 8, 0xC0, 0xC4):
+                entry.append(set(written))
+            elif t == 2 and entry:
+                if _nib(words[0], 1) == 1:   # Else: back to what held when the block began
+                    written = set(entry[-1])
+                else:                         # End: the block's writes may not have run
+                    written = entry.pop()
+        for r in dirty:
+            left.setdefault(r, c)
     return out
 
 
@@ -315,6 +427,51 @@ def literal(x, a, writes):
     raise ValueError(f'the code cave has a literal load {x:08X} that cannot be rebuilt')
 
 
+STEP = 0x4C   # the patch page's 30 / frame rate (recomp/patches.py @page, runtime/frame_rate.c)
+
+
+def per_frame_add(words, i):
+    """Whether words[i], a literal load of a float (ldr sC, <label>), is the step of a stored float the cave adds it to
+    each run: fadd sA, sA, sC (either order, sA not sC) within the next three words, right before str sA, [xB, #o],
+    where sA last got its value from ldr sA, [xB, #o]. sC must not be written in between. A word that may write sA or sC
+    and is not one of these (any word whose first register field names it, but a str) ends the match: an unclear cave
+    keeps its constant."""
+    def writes(w, r):
+        return w & 0x1F == r and w & 0xFFC00000 != 0xBD000000   # not str s
+    x = words[i]
+    if x & 0xFF000000 != 0x1C000000:   # ldr s, literal
+        return False
+    c = x & 0x1F
+    for j in range(i + 1, min(i + 4, len(words) - 1)):
+        w = words[j]
+        if w & 0xFFE0FC00 == 0x1E202800:   # fadd s
+            d, n, m = w & 0x1F, w >> 5 & 0x1F, w >> 16 & 0x1F
+            if d == c or (n, m) not in ((d, c), (c, d)):
+                return False
+            st = words[j + 1]
+            if st & 0xFFC0001F != 0xBD000000 | d:   # str sA, [xB, #o]
+                return False
+            ld = 0xBD400000 | (st & 0x3FFFE0) | d   # ldr sA, [xB, #o]
+            last = next((words[k] for k in range(j - 1, -1, -1) if k != i and writes(words[k], d)), None)
+            return last == ld
+        if writes(w, c):
+            return False
+    return False
+
+
+def pace_words(c, d):
+    """The words that multiply sC by the patch page's 30 / frame rate, keeping every other register: a vector register
+    (the lowest of v16-v18 that is neither sC nor sA = d) and x9, saved whole below sp and loaded back."""
+    t = next(r for r in (16, 17, 18) if r not in (c, d))
+    return [0x3C9E0FE0 | t,              # str qT, [sp, #-32]!
+            0xF9000BE9,                  # str x9, [sp, #16]
+            '@page:x9',                  # adrp x9, <patch page>
+            0xBD400120 | STEP // 4 << 10 | t,   # ldr sT, [x9, #0x4c]
+            0x1E200800 | t << 16 | c << 5 | c,  # fmul sC, sC, sT
+            0xF9400BE9,                  # ldr x9, [sp, #16]
+            0x3CC207E0 | t]              # ldr qT, [sp], #32
+
+
 def cave_body(writes, caves, start, back, call):
     """([(address, word)], exits) of the cave entered at start: the words that run, followed through its branches
     inside the cave, in address order (so a word that falls through is followed by the next one); exits: the addresses
@@ -378,6 +535,9 @@ def convert(main, writes, shared=None):
                 lit = literal(x, at, writes)
                 if lit is not None:
                     out += lit
+                    if per_frame_add(words, i):
+                        j = next(k for k in range(i + 1, len(words)) if words[k] & 0xFFE0FC00 == 0x1E202800)
+                        out += pace_words(x & 0x1F, words[j] & 0x1F)
                     continue
                 t = local_target(x, at)
                 if t is not None and (t in inside or t in exits):
@@ -430,7 +590,7 @@ def convert(main, writes, shared=None):
             sites[a] = repl
             continue
         want = main.effect(orig, a)[1]
-        got = [e[1] for e in (main.effect(x, a) for x in repl) if e[1]]
+        got = [e[1] for e in (main.effect(x, a) for x in repl if not isinstance(x, str)) if e[1]]
         if (got[0] if got else None) != want or len(got) > 1:
             # a nop over adds / subs Rd, Rd, #imm: subtract 0 instead, the flags still written and Rd unchanged
             if repl == [NOP] and orig & 0x1F000000 == 0x11000000 and orig & 0x20000000 and \
@@ -571,6 +731,15 @@ def mixed(main, c, os_, cw, shared):
         f'#{k + 1}:' + ','.join(f'{st[a]:X}' if a in st else '*' for a in words) for k, st in table)
 
 
+def leave_out_refused(c):
+    """A cheat that changes an instruction one of the port's hooks needs: gen.py would refuse its patch, and Setup would
+    then build the game without any code cheat. It alone becomes unsupported, with the reason."""
+    why = hook_checks.refusal({a for group in (c.sites, *c.states) for a in group})
+    if why:
+        c.kind, c.note, c.buttons = 'unsupported', f'it changes code the port itself hooks ({why})', 0
+        c.sites, c.states, c.writes = {}, [], {}
+
+
 MAX_SHARERS = 8   # code cheats of one file at one site that combine() tries every subset of
 
 
@@ -611,8 +780,41 @@ def combine(main, cheats, shared):
     return out
 
 
+def clashes(main, cheats, combos, shared=None):
+    """[(a, b)]: the pairs of code cheats, a before b in the patch file, that cannot act together. A site runs only
+    its first switched-on alternative, so where two cheats replace one instruction and nothing that runs with both
+    on does what both do, one of them silently does nothing: Damage Dealt x4 and One-Hit Kill (their caves set one
+    word to different values), or the steps of one cheat such as EXP x5 and EXP x10. A pair is fine at a site where
+    both have the same words, where a combination of the two of them runs (combine(); a larger one needs a third
+    cheat on), or where the first one's words already do what both do (Infinite HP and Damage Dealt x4 share a
+    branch into the cave, whose rest Infinite HP fills in). Cheats of different files count too: their sites share
+    the patch file. The runtime lets only one of a pair be on (runtime/cheats.c clash_off). combos: combine()'s
+    lists, all files."""
+    both = [(a, {c.key for c in members}) for _, members, a, _ in combos]
+    code = [c for c in cheats if c.kind == 'code']
+    out = []
+    for i, x in enumerate(code):
+        for y in code[i + 1:]:
+            for a in sorted(x.sites.keys() & y.sites.keys()):
+                if x.sites[a] == y.sites[a] or any(site == a and keys == {x.key, y.key} for site, keys in both):
+                    continue
+                writes = dict(x.writes)
+                if any(writes.setdefault(o, w) != w for o, w in y.writes.items()):
+                    out.append((x, y))
+                    break
+                try:
+                    words = convert(main, writes, shared).get(a)
+                except ValueError:
+                    words = None
+                if words != x.sites[a]:
+                    out.append((x, y))
+                    break
+    return out
+
+
 def site_line(name, main, a, repl):
-    words = ' '.join(f'{w[1]:08x}@{w[2]}' if isinstance(w, tuple) else f'{w:08x}' for w in repl)
+    words = ' '.join(f'{w[1]:08x}@{w[2]}' if isinstance(w, tuple) else w if isinstance(w, str) else f'{w:08x}'
+                     for w in repl)
     return f'site {name} main {a:x} {main.word(a):08x} {words}'
 
 
@@ -637,6 +839,8 @@ def main():
     sets, sites, status = [], [], []
     for c in cheats:
         classify(m, c, shared)
+        if bid == hook_checks.BUILD[:16].upper():   # Setup's one build, and the only one that gets the hooks
+            leave_out_refused(c)
         label = c.name.encode('ascii', 'replace').decode()   # recomp/patches.py reads the file as ASCII
         groups = [('', c.sites)] if c.sites else [(f'_{k + 1}', st) for k, st in enumerate(c.states)]
         for suffix, group in groups:
@@ -658,6 +862,12 @@ def main():
     sites[:0] = [site_line(f'cheat_{key.lower()}', m, a, repl) for key, _, a, repl in combos]
     if combos:
         print(f'cheats: {len(combos)} combinations of cheats that replace the same instruction')
+    pairs = clashes(m, cheats, combos, shared)
+    for a, b in pairs:
+        key = fnv(f'{a.key}+{b.key}'.encode())
+        status.append(f'{key}\t{key}\tclash\t0\t{a.key} {b.key}')
+    if pairs:
+        print(f'cheats: {len(pairs)} pairs of cheats that cannot act together (one choice in the menu)')
     if sets:
         text += ('\n# Cheats of the mods folder (tools/cheats.py)\n' + '\n'.join(sets) + '\n' + '\n'.join(sites) + '\n')
     args.out.write_text(text)

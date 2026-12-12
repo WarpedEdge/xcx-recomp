@@ -5,6 +5,8 @@
 #define XCX_MOD_UI_TESTING
 #include "../runtime/ui/mods_page.cpp"
 #include <cstdlib>
+#include <cstddef>
+#include <cstdint>
 
 // What mods_page.cpp calls besides ImGui and the menu text, as the game would answer with no Lua mods and nothing
 // merged. Weak, so the file links whichever of these the page calls.
@@ -12,6 +14,10 @@ static ModLibView test_view;
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+// the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
+__attribute__((weak)) int g_test_hooks;
+__attribute__((weak)) int test_key_set(const char *) { return 0; }
+__attribute__((weak)) void rt_log(const char *, ...) {}
 __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"
@@ -43,6 +49,12 @@ __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
 __attribute__((weak)) void modlib_reread_enabled(void) {}
+// runtime/mod_ids.c's Mods tab lines: no numbers handed out in this test
+__attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
+// runtime/map_overlay.c's Mods tab lines: no map pieces in this test
+__attribute__((weak)) int map_overlay_state(void) { return 0; }
+__attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
+__attribute__((weak)) int map_overlay_changed(void) { return 0; }
 __attribute__((weak)) int rt_restart_game(void) { return 0; }
 __attribute__((weak)) int rt_restart_started(void) { return 0; }
 __attribute__((weak)) int bdat_merge_mod_lines(const char *, int, char (*)[320], int *, int) { return 0; }
@@ -56,6 +68,8 @@ const char *cfg_value(const char *) { return "en"; }
 unsigned cfg_version(void) { return 1; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
+int plat_font_path(const char *, char *, size_t) { return 0; }
+int64_t plat_file_size(const char *) { return -1; }
 }
 
 static int checks, failures;

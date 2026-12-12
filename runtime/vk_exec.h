@@ -101,6 +101,7 @@ typedef struct VkExec {
     uint32_t fbl_mask;                   // attachments of the open pass in that layout: bit i colour i, bit 8 depth
     uint32_t fb_dirty;                   // attachments of the open pass written by a draw or clear since the pass began
                                          // or the last in-pass barrier
+    uint32_t fb_read;                    // attachments of the open pass a draw sampled since then (write after read)
     const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial
     uint32_t fb_serial, fb_pass, fb_sampled;
     uint32_t tex_serial, pass_serial;    // bumped by every texture or image bind and pass begin
@@ -111,6 +112,7 @@ typedef struct VkExec {
 void vk_exec_pass_begin(VkExec *ex);
 // Ends the open pass (no-op without one) and marks its targets GPU-written. Call before copies and dispatches.
 void vk_exec_pass_end(VkExec *ex);
+void vk_exec_feedback_war(VkExec *ex, uint32_t written);   // before a clear: dependency on sampled reads (vk_exec_draw.c)
 // Full memory barrier (all commands, all memory); ends the open pass first. Copies and dispatches order themselves with
 // it. Skipped when nothing was recorded since the last one.
 void vk_exec_barrier(VkExec *ex);
@@ -126,6 +128,8 @@ void vk_exec_draw_new_cb(void);
 // vk_exec_draw.c: forget the pipelines the draws memoized by state (PM, PMT); vk_pipeline_set_indep, with no draw being
 // recorded.
 void vk_exec_draw_forget_pipelines(void);
+// vk_exec_draw.c: a new frame for XCX_HIDE_UI's scene draw (hide_ui_skips); every present, in replay order.
+void vk_exec_hide_ui_frame(void);
 // vk_bokeh.c (XCX_BOKEH): far bokeh as the game's scaling pass begins, the projection from the scene draws, per present.
 void vk_bokeh_pass(VkExec *ex);
 void vk_bokeh_draw(VkExec *ex);
@@ -154,6 +158,7 @@ typedef struct {
     uint64_t fb_draws, fb_barriers, fb_restarts, fb_layouts;   // feedback loops: draws sampling a written target of
                                                                // their pass, in-pass barriers, pass restarts, layout
                                                                // transitions
+    uint64_t fb_wars;                                          // draws and clears writing a target a draw sampled
 } VkExecFrame;
 extern VkExecFrame vk_exec_frame;
 void vk_exec_frame_written(const tex_t *t);                    // vk_texture_gpu_written: t rendered or copied into
@@ -165,8 +170,22 @@ void vk_exec_frame_log(const tex_t *presented, uint64_t frame);
 // textures, samplers) and images.txt (per image value statistics). The hooks run only when vk_dump_armed is set.
 extern int vk_dump_armed;
 void vk_dump_init(void);                 // reads the environment; vk_exec_record's first call
+// Captures on demand (test hook, XCX_DUMP_HOTKEY=1): vk_dump_poll, every present behind TEST_HOOKS_ON() (vk_backend.c
+// present_image), starts a capture when Ctrl+F12 went down or a plan asked; vk_dump_capture_request asks (0: the run is
+// not in that mode).
+extern int vk_dump_hotkey;   // XCX_DUMP_HOTKEY: set once by vk_dump_init (the first record), before the first present
+void vk_dump_poll(uint64_t frame);
+int vk_dump_capture_request(void);
+// The FNV-1a hash of a shader's SPIR-V, as passes.txt prints it (XCX_DRAW_HIDE matches it, test_draw.c).
+uint64_t vk_dump_spirv_hash(const GfxShader *s);
 void vk_dump_pass_end(VkExec *ex);       // after vkCmdEndRendering
-void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeInfo *info);   // after a draw's binds
+// After a draw's binds: count its vertex or index count, inst its instances (0 for an indirect draw), ind an indirect
+// draw's argument address (else 0).
+void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeInfo *info, uint32_t count, uint32_t inst,
+                  uint64_t ind);
+// The FNV-1a hash and length of a program's guest code for one NVN stage (vk_exec_draw.c), the hash the Effects rows
+// match draws by: it stays when our shader translation changes. 0 when the program has no such stage.
+int vk_exec_guest_hash(const prog_t *p, int nvn_stage, uint64_t *h, uint32_t *len);
 // vk_ao.c (XCX_AO): the Ambient occlusion row. Pass begins (the scene depth), the game's occlusion draws (kind 1 the
 // occlusion with its projection, 2 and 3 its blurs; 1 = skip the draw), the lighting's descriptor for the game's
 // occlusion target while Strong ran (vk_ao_swap_image), per present.

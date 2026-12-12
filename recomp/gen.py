@@ -34,7 +34,6 @@ import os
 # (#197). Spawned workers inherit the setting.
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 
-import mod_menu  # noqa: E402
 import argparse  # noqa: E402
 import ctypes  # noqa: E402
 import hashlib  # noqa: E402
@@ -53,11 +52,19 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'recomp'))
 
 import flags  # noqa: E402
+import mod_menu  # noqa: E402
 import appendage  # noqa: E402
 import save_pages  # noqa: E402
+import battle_results  # noqa: E402
+import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
+import render_lists  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
+import mod_state  # noqa: E402
+import native_ui  # noqa: E402
+import regions  # noqa: E402
+import session_test  # noqa: E402
 import jumptables  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
@@ -242,11 +249,18 @@ class Emitter:
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
         self.mod = mod
+        self.battle_results = battle_results.verified(mod)
+        self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
         self.save_pages = save_pages.verified(mod)
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
+        self.render_lists = render_lists.verified(mod)
         self.romfs_mods = romfs_mods.verified(mod)
+        self.mod_state = mod_state.verified(mod)
+        self.regions = regions.verified(mod)
+        self.session_test = session_test.verified(mod)
+        self.native_ui = native_ui.verified(mod)
         self.starts = starts
         self.patched = patched or {}   # {address: (set index, [replacement words])} (recomp/patches.py)
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
@@ -297,8 +311,8 @@ class Emitter:
 
     def replacements(self, a):
         """The lifted words of each alternative of the patched site a, in set order. Only the last word of an
-        alternative may branch out of it (bl, b, b.cond / cbz / tbz, ret); a word with @<index> (recomp/patches.py)
-        branches inside it and lifts as a Local."""
+        alternative may branch out of it (bl, b, b.cond / cbz / tbz, ret, br); a word with @<index>
+        (recomp/patches.py) branches inside it and lifts as a Local."""
         out = []
         for _, words in self.patched[a]:
             lifted = []
@@ -312,7 +326,7 @@ class Emitter:
                     lifted.append(self.mod.lifter.lift(w, a))
             for j, r in enumerate(lifted):
                 last = j == len(lifted) - 1
-                if r.kind != 'op' and not isinstance(r, Local) and not (last and r.kind in ('bl', 'b', 'bcond', 'ret')):
+                if r.kind != 'op' and not isinstance(r, Local) and not (last and r.kind in ('bl', 'b', 'bcond', 'ret', 'br')):
                     w = words[j]
                     raise patches.PatchError(f'{a:#x}: replacement word {w:08x} is a {r.kind}')
             out.append(lifted)
@@ -380,7 +394,8 @@ class Emitter:
                     r = words[-1]
                     if r.kind == 'bl':
                         calls.add(i)
-                    elif r.kind in ('b', 'bcond') and not isinstance(r, Local) and not entry <= r.target < end:
+                    elif r.kind == 'br' or (r.kind in ('b', 'bcond') and not isinstance(r, Local)
+                                            and not entry <= r.target < end):
                         exits.add(i)
             else:
                 effects.append(flags.effect(ins.cond if k == 'bcond' else ins.code or ''))
@@ -464,10 +479,24 @@ class Emitter:
             # a loop header, and clang's loop passes then take tens of seconds on one function.
             if self.save_pages and save_pages.entry(mod, entry):
                 raise ValueError(f'Save pages: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.battle_results and battle_results.entry(mod, entry):
+                raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.battle_music and battle_music.entry(mod, entry):
+                raise ValueError(f'Battle music: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):
                 raise ValueError(f'Dev warp: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.mod_state and mod_state.entry(mod, entry):
+                raise ValueError(f'Mod state: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.render_lists and render_lists.entry(mod, entry):
+                raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.regions and regions.entry(mod, entry):
+                raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.session_test and session_test.entry(mod, entry):
+                raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.native_ui and native_ui.entry(mod, entry):
+                raise ValueError(f'Native UI: hook site {entry:#x} is in a function with an unresolved jump')
             fb = f'fb_{entry:x}'
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
             redispatch = f'{MUSTTAIL} {fb}(c);'
@@ -479,6 +508,10 @@ class Emitter:
         else:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
             out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
+            if self.battle_results and (hook := battle_results.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.battle_music and (hook := battle_music.entry(mod, entry)):
+                out.append('    ' + hook)
             if self.appendage and (hook := appendage.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.save_pages and (hook := save_pages.entry(mod, entry)):
@@ -486,6 +519,16 @@ class Emitter:
             if self.load_menu and (hook := load_menu.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.dev_warp and (hook := dev_warp.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.render_lists and (hook := render_lists.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.mod_state and (hook := mod_state.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.regions and (hook := regions.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.session_test and (hook := session_test.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.native_ui and (hook := native_ui.entry(mod, entry)):
                 out.append('    ' + hook)
             if fp.used:
                 out.append('    ' + fp.decl())
@@ -499,6 +542,8 @@ class Emitter:
             if t in starts:
                 refs.add(t)
                 invoke = appendage.call(mod, a, t) if self.appendage else f'{fname(t)}(c);'
+                if self.regions and (hook := regions.call(mod, a, t)):
+                    invoke = hook
                 return f'c->x[30] = {hx(a + 4)}; {spill}{invoke}{reload_call}'
             self.stats['external_calls'] += 1
             return f'c->x[30] = {hx(a + 4)}; {spill}c->pc = {hx(t)}; rt_dispatch(c);{reload_call}'
@@ -541,6 +586,8 @@ class Emitter:
                 return f'if ({fx(i, r.cond)}) {{ {jump(r.target, i)} }}'
             if r.kind == 'ret':
                 return f'{spill}return;'
+            if r.kind == 'br':   # a replacement's last word only: through rt_dispatch, as an unlisted br
+                return f'{publish(i)}{spill}c->pc = {r.target}; {MUSTTAIL} rt_dispatch(c);'
             raise patches.PatchError(f'{a:#x}: patched instruction is a {r.kind}')
 
         def patch(i, ins, a):
@@ -564,7 +611,7 @@ class Emitter:
                         text += f' {local}{len(words)}:;'
                 else:
                     text = ' '.join(one(i, r, a, None, out) for r in words)
-                if on_f and words[-1].kind not in ('b', 'ret'):
+                if on_f and words[-1].kind not in ('b', 'br', 'ret'):
                     text += f' {out}'
                 line += f' if (rt_patch_on[{k}]) {{ {text} }} else'
             self.uses_patches = True
@@ -602,6 +649,10 @@ class Emitter:
                 emit(i, '    ' + op(i, ins.code))
                 if self.romfs_mods and (hook := romfs_mods.after(mod, a)):
                     emit(i, '    ' + hook)   # read and written through the register planner, like the op
+                if self.mod_state and (hook := mod_state.after(mod, a)):
+                    emit(i, '    ' + hook)
+                if self.regions and (hook := regions.after(mod, a)):
+                    emit(i, '    ' + hook)
             elif k == 'trap':
                 emit(i, f'    {spill}{fx(i, ins.code)}')
             elif k in ('b', 'bcond'):
@@ -672,6 +723,10 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "save_pages.h"\n'
     if any('romfs_mod_declines' in s for s in body):
         hook_header += '#include "romfs_mods.h"\n'
+    if any(call in s for call in mod_state.CALLS for s in body):
+        hook_header += '#include "mod_state.h"\n'
+    if any(re.search(r'\bregion_\w+\(', s) for s in body):
+        hook_header += '#include "regions.h"\n'
     return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
             + '\n\n'.join(body) + '\n')
 
@@ -950,6 +1005,12 @@ def main():
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
+    mod_state.validate_patches(table)
+    romfs_mods.validate_patches(table)
+    render_lists.validate_patches(table)
+    regions.validate_patches(table)
+    session_test.validate_patches(table)
+    native_ui.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))

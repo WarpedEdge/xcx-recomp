@@ -17,10 +17,16 @@
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
+#include "state_log.h"
 #include "dev_warp.h"
 #include "fs.h"
+#include "romfs_mods.h"
+#include "collect_sheets.h"
 #include "gfx.h"
+#include "minimap_tiles.h"
+#include "mod_state.h"
 #include "nvn_api.h"
+#include "test_hooks.h"
 #include "vk.h"
 #include "platform/platform.h"
 
@@ -169,17 +175,21 @@ static void png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t n
     fwrite(tail, 1, 4, f);
 }
 
-void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {
+// 1 written, 0 the file could not be written, -1 out of memory.
+static int write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {
     uint64_t row = 1 + 4ull * w, raw_n = row * h;
     uint8_t *raw = malloc(raw_n);
-    if (!raw) rt_fatal("boot: out of memory for the shot");
+    if (!raw) return -1;
     for (uint32_t y = 0; y < h; y++) {
         raw[y * row] = 0;   // filter: none
         memcpy(raw + y * row + 1, rgba + 4ull * w * y, 4ull * w);
     }
     uint64_t blocks = (raw_n + 65534) / 65535;
     uint8_t *z = malloc(2 + raw_n + 5 * blocks + 4);
-    if (!z) rt_fatal("boot: out of memory for the shot");
+    if (!z) {
+        free(raw);
+        return -1;
+    }
     uint64_t zn = 0;
     z[zn++] = 0x78, z[zn++] = 0x01;
     uint32_t a = 1, b = 0;
@@ -193,8 +203,12 @@ void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h)
     }
     uint32_t ad = b << 16 | a;
     z[zn++] = (uint8_t)(ad >> 24), z[zn++] = (uint8_t)(ad >> 16), z[zn++] = (uint8_t)(ad >> 8), z[zn++] = (uint8_t)ad;
+    free(raw);
     FILE *f = fopen(path, "wb");
-    if (!f) rt_fatal("boot: cannot write %s", path);
+    if (!f) {
+        free(z);
+        return 0;
+    }
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     uint8_t ihdr[13] = {(uint8_t)(w >> 24), (uint8_t)(w >> 16), (uint8_t)(w >> 8), (uint8_t)w,
                         (uint8_t)(h >> 24), (uint8_t)(h >> 16), (uint8_t)(h >> 8), (uint8_t)h, 8, 6, 0, 0, 0};
@@ -202,19 +216,35 @@ void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h)
     png_chunk(f, "IHDR", ihdr, 13);
     png_chunk(f, "IDAT", z, (uint32_t)zn);
     png_chunk(f, "IEND", NULL, 0);
-    if (fclose(f)) rt_fatal("boot: cannot write %s", path);
     free(z);
-    free(raw);
+    int ok = !ferror(f);
+    return fclose(f) == 0 && ok;
 }
 
-static void save_shot(const tex_t *t, const char *path) {
+void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {
+    int r = write_png(path, rgba, w, h);
+    if (r < 0) rt_fatal("boot: out of memory for the shot");
+    if (!r) rt_fatal("boot: cannot write %s", path);
+}
+
+// The presented texture as a PNG. --shot stops the run on a failure; a test hook's picture (hook) only logs it, as the
+// hook's own work (a saved test spot) is already done.
+static void save_shot(const tex_t *t, const char *path, int hook) {
     int fmt = t->d.format;
     int bgra = fmt == NVN_FORMAT_BGRA8 || fmt == NVN_FORMAT_BGRA8_SRGB;
-    if (!bgra && fmt != NVN_FORMAT_RGBA8 && fmt != NVN_FORMAT_RGBA8_SRGB)
-        rt_fatal("boot: --shot supports 8-bit RGBA and BGRA targets, the presented texture has NVN format %#x", fmt);
+    if (!bgra && fmt != NVN_FORMAT_RGBA8 && fmt != NVN_FORMAT_RGBA8_SRGB) {
+        if (!hook)
+            rt_fatal("boot: --shot supports 8-bit RGBA and BGRA targets, the presented texture has NVN format %#x", fmt);
+        rt_log("boot: no picture %s: the presented texture has NVN format %#x (8-bit RGBA and BGRA only)", path, fmt);
+        return;
+    }
     uint32_t w = t->d.width, h = t->d.height;
     uint8_t *px = malloc(4ull * w * h);
-    if (!px) rt_fatal("boot: out of memory for the shot");
+    if (!px) {
+        if (!hook) rt_fatal("boot: out of memory for the shot");
+        rt_log("boot: no picture %s: out of memory", path);
+        return;
+    }
     view_t view;
     memset(&view, 0, sizeof view);
     NVNcopyRegion r = {.width = (int)w, .height = (int)h, .depth = 1};
@@ -226,9 +256,12 @@ static void save_shot(const tex_t *t, const char *path) {
             px[i] = px[i + 2];
             px[i + 2] = x;
         }
-    rt_write_png(path, px, w, h);
+    int ok = 1;
+    if (hook) ok = write_png(path, px, w, h) > 0;
+    else rt_write_png(path, px, w, h);
     free(px);
-    rt_logf("boot: shot %s (%ux%u)\n", path, w, h);
+    if (ok) rt_logf("boot: shot %s (%ux%u)\n", path, w, h);
+    else rt_log("boot: no picture %s: the file could not be written", path);
 }
 
 // XCX_SHOTS=lo-hi:step [XCX_SHOTS_DIR=dir]: every step-th present in [lo, hi] saved as <dir>/f<n>.png (n the
@@ -317,6 +350,46 @@ static void hang_watch(void *arg) {
     }
 }
 
+// XCX_FREEZE_REPORT=<seconds> (default 15, 0 off): when no frame has been presented for that long while the window is
+// visible and in focus, main.c rt_freeze_report writes crash.txt of kind freeze (every guest thread's wait and place,
+// the host threads' stacks, the log's last lines) and leaves the game running; when frames come back it adds how long
+// the freeze lasted. Once per run. A player who waits that long before opening Task Manager (which takes the focus)
+// then still has a report. Out of focus or minimized the count starts over: a game in the background may well not
+// present. Costs nothing per frame: it reads the present time hang_note_present keeps anyway.
+static volatile int32_t g_freeze_test;   // the crash test's freeze (crash_test): counted out of focus too
+
+static void freeze_watch(void *arg) {
+    int64_t limit = (int64_t)(uintptr_t)arg * 1000, seen = plat_cas64(&g_last_present_ms, 0, 0), stalled = 0,
+            frozen_at = 0, prev = (int64_t)plat_now_ms();
+    int reported = 0;
+    for (;;) {
+        plat_sleep_ms(1000);
+        int64_t last = plat_cas64(&g_last_present_ms, 0, 0), now = (int64_t)plat_now_ms(), step = now - prev;
+        prev = now;
+        if (last != seen) {   // frames again
+            seen = last;
+            stalled = 0;
+            if (reported == 1) {
+                rt_freeze_recovered((unsigned)((last - frozen_at) / 1000));
+                return;   // once per run: nothing left to watch
+            }
+            continue;
+        }
+        if (reported) continue;
+        if (!g_freeze_test && (!gfx_window_focused() || gfx_window_minimized())) {
+            stalled = 0;
+            continue;
+        }
+        // a step far past the sleep is the PC waking from sleep or hibernation (the clock ran on): count one second,
+        // not the time asleep. A watch thread that was starved instead counts on from there: a freeze still shows.
+        stalled += step < 2000 ? step : 1000;
+        if (stalled < limit) continue;
+        reported = 1;
+        frozen_at = last;
+        rt_freeze_report((unsigned)(stalled / 1000));   // the time counted: visible and in focus
+    }
+}
+
 static void hang_note_present(void) {
     static volatile int32_t started;
     plat_xchg64(&g_last_present_ms, (int64_t)plat_now_ms());
@@ -327,12 +400,19 @@ static void hang_note_present(void) {
     e = cfg_get("XCX_STATE_DUMP");
     s = e ? strtol(e, NULL, 10) : 0;
     if (s > 0) plat_thread_detach(plat_thread_new(state_watch, (void *)(uintptr_t)s, "state_watch"));
+    s = cfg_int("XCX_FREEZE_REPORT");
+    if (s > 120) s = 120;   // the settings row's range: past it clamps, as the menu shows it
+    if (s > 0) plat_thread_detach(plat_thread_new(freeze_watch, (void *)(uintptr_t)s, "freeze_watch"));
 }
 
 // XCX_CRASH_TEST=<frame>[:<kind>]: a debugging hook that crashes on purpose at that present, on the guest thread that
 // presents, to check the crash report (main.c crash_handler, rt_crash_fatal) and crash.txt. Kinds: write (default; a
 // write to address 0x10 in this executable), null (a call through a null pointer, rip 0), foreign (strlen in the C
-// runtime library reads address 8: a fault in another module, as in a driver), abort, fatal (rt_fatal).
+// runtime library reads address 8: a fault in another module, as in a driver), abort, fatal (rt_fatal), freeze (no
+// present for 25 s: the freeze report, counted out of focus too, then its "recovered" line), failfast (the process ends
+// the way Windows ends a corrupted one, plat_fail_fast: no report now, the "ended without a report" one at the next
+// start), kill (the process ends as when another program ends it, plat_kill_self: no report now or at the next start,
+// only a log line there).
 static size_t (*volatile crash_test_strlen)(const char *) = strlen;
 static void (*volatile crash_test_null)(void);
 
@@ -350,12 +430,23 @@ static void crash_test(uint64_t n) {
     else if (!strcmp(kind, "foreign")) rt_log("crash test: %zu", crash_test_strlen((const char *)(uintptr_t)8));
     else if (!strcmp(kind, "abort")) abort();
     else if (!strcmp(kind, "fatal")) rt_fatal("crash test: rt_fatal at present %llu", (unsigned long long)n);
+    else if (!strcmp(kind, "freeze")) {
+        plat_xchg32(&g_freeze_test, 1);
+        rt_log("crash test: no present for 25 s");
+        plat_sleep_ms(25000);
+    } else if (!strcmp(kind, "failfast")) {
+        rt_log("crash test: fail-fast at present %llu", (unsigned long long)n);
+        plat_fail_fast();
+    } else if (!strcmp(kind, "kill")) {
+        rt_log("crash test: ended as by another program at present %llu", (unsigned long long)n);
+        plat_kill_self();
+    }
     else *(volatile int *)(uintptr_t)0x10 = 1;
 }
 
 // A --seconds run ends at the first present after the world clock (game time since the save's first frame,
 // frame_step_world_us) passed S seconds, so a run covers the same game time at any frame rate; any other frame is
-// counted by the back end only.
+// counted by the back end only. A test plan that ended (test_hooks_frame) ends the run the same way.
 void rt_frame_presented(const tex_t *t, uint64_t n) {
     const RtConfig *cfg = rt_config();
     rt_aniso_update();
@@ -367,9 +458,20 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_crowd_update();
     rt_day_length_update();
     rt_dawn_dusk_update();
+    rt_battle_results_update();
+    rt_battle_music_update();
+    mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
+    collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
+    int quit = 0;
+    if (TEST_HOOKS_ON()) {
+        quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here
+        char *pic = test_hooks_take_shot();   // a hook's picture of this frame (a saved test spot's)
+        if (pic) save_shot(t, pic, 1);
+        free(pic);
+    }
     int64_t w = cfg->seconds ? frame_step_world_us() : -1;
-    if (w < 0 || (double)w < cfg->seconds * 1e6) return;
-    if (cfg->shot) save_shot(t, cfg->shot);
+    if (!quit && (w < 0 || (double)w < cfg->seconds * 1e6)) return;
+    if (cfg->shot) save_shot(t, cfg->shot, 0);
     GfxStats g = gfx_stats();
     rt_logf("boot: frames %llu presented (nvn calls %llu, distinct %llu, unimplemented %llu, validation errors %llu, "
            "shader failures %llu, draws skipped %llu)\n", (unsigned long long)g.frames,
@@ -380,6 +482,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fflush(stdout);
     fflush(stderr);
     fs_save_flush();
+    if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();
     fflush(stderr);
@@ -403,7 +506,8 @@ static void guest_main(Cpu *c) {
 static void prewarm_main(void *arg) {
     (void)arg;
     vk_pipeline_prewarm();
-    const char *prep = cfg_get("XCX_TEST_PREPARE_SHADERS");   // Task 2.3 test hook; Task 2.6 builds the preparation
+    gfx_shader_prepare_start();   // its own thread: the guest does not wait for it
+    const char *prep = getenv("XCX_TEST_PREPARE_SHADERS");   // Task 2.3 test hook; Task 2.6 builds the preparation
     if (prep && !strcmp(prep, "1")) {
         int cpus = (int)plat_cpu_count();
         gfx_shader_prepare_recorded(cpus, cpus / 2 > 16 ? 16 : cpus / 2 < 1 ? 1 : cpus / 2);
@@ -414,20 +518,36 @@ static void prewarm_main(void *arg) {
 void rt_boot(void) {
     check_npdm();
     if (!rt_config()->shot) vk_pipeline_async_enable();   // a --shot image must not depend on build timing
+    gfx_shader_cache_clear_at_start();   // the menu's "Clear shader cache", before the prewarm reads any of it
     // Shaders and pipelines recorded in earlier runs are made ready while the modules load; the guest waits for them.
     PlatThread *warm = plat_thread_new(prewarm_main, NULL, "prewarm");
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
+    sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
+    rt_native_ui_route_fixed();   // the Online mode is applied: who owns the squad screen cards is fixed (native_ui_adapter.c)
     rt_aniso_init();
     frame_step_init();
     res_init();
     rt_grass_init();
     rt_crowd_init();
+    if (TEST_HOOKS_ON()) {   // after rt_patches_init: the weather set
+        test_weather_init();
+        test_time_init();
+        test_world_probe_init();   // the camera, the party leader, warp, jump, spots, turn
+        test_draw_init();          // what a draw is: XCX_DRAW_HIDE, XCX_DRAW_CALLERS, the plan's framedump
+        test_traces_init();        // plan lines fnrec and watch
+        test_dev_grant_init();     // XCX_DEV_GRANT
+        test_save_meta_init();     // XCX_SAVE_META
+        test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
+    }
     voice_lang_init();
+    minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
+    romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
     dev_state_start();
+    state_log_start();
     dev_warp_start();
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
