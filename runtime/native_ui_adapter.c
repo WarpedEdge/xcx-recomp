@@ -91,6 +91,7 @@ static atomic_int details_closing; // set by the close hook: the screen is still
 static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
+static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1]; // the passcode the details screen showed last: what a join for a session already up shows again
 static int details_enabled(void) {
     const OnlineAddon *a = online_addon();
     return a && (a->flags & ONLINE_ADDON_DETAILS);
@@ -115,12 +116,18 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     // Create's buffer is the add-on's own: it may hold text that is not passcode-shaped (a space, an underscore). Such a code is not shown or
     // refused; the screen opens with an empty field, since refusing it would end a squad the add-on is hosting in the create-failed window.
     const char *pass = option == MOD_NATIVE_CREATE_PRIVATE ? code : text;
+    int mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
+    const char *source = option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text";
+    if (option == MOD_NATIVE_PLAY_PRIVATE && !(text && *text)) { // a join with no text is the one for a session that is already up: show it
+        pass = session_code;
+        mode = ONLINE_ADDON_MODE_IN_SQUAD;
+        source = "session code";
+    }
     if (pass && *pass && !mod_native_ui_passcode_valid(pass)) {
-        rt_log("native ui: the %s is not a passcode (letters, digits and hyphens, 1 to %d): the details screen shows no code", option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text", ONLINE_ADDON_PASSCODE_MAX);
+        rt_log("native ui: the %s is not a passcode (letters, digits and hyphens, 1 to %d): the details screen shows no code", source, ONLINE_ADDON_PASSCODE_MAX);
         pass = NULL;
     }
-    OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL,
-                                  .mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED};
+    OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL, .mode = mode};
     if (!(details_enabled() ? mod_native_ui_addon_report_details(wait, &details) : mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL))) {
         if (mod_native_ui_result() == MOD_NATIVE_OK) return 1; // the handler reported OK itself before returning 1: the squad is up
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
@@ -148,6 +155,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
     details_field(&d);
+    if (d.passcode[0]) snprintf(session_code, sizeof session_code, "%s", d.passcode);
     details_mode = d.mode != ONLINE_ADDON_MODE_DEFAULT ? d.mode : create ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     details_label_apply(d.label); // the add-on's own timer label, if it sent one
     // The original hides the squad screen with its "out" animation and clears view+0xb2 (the "shown" flag) before the open, and its state 0x11
@@ -461,6 +469,12 @@ static void details_status_apply(Cpu *c, uint64_t view) {
     call(c, 0x9172a0, 2, setter, variant, 0);                               // the pane's text setter
     call(c, 0x926214, 1, variant, 0, 0);                                    // the variant released
 }
+// A session of the add-on is up (online_ext_on, the one writer: the add-on's online_ext_session) and the Online mode gives it the join card: the card
+// asks for no passcode, it goes to the add-on at once and the details screen opens for the session the player is in.
+static int session_card(void) {
+    int mode = online_mode();
+    return online_ext_on() && (mode == ONLINE_COOP || mode == ONLINE_HYBRID) && card_route(MOD_NATIVE_PLAY_PRIVATE) == OWN_EXT && details_enabled();
+}
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
 static int local_failure; // the add-on refused: the wait ends as a failure at once, with no busy window
@@ -593,9 +607,9 @@ static int squad_state(Cpu *c) {
         int32_t answer = (int32_t)call(c, 0x92a0d4, 1, holder, 0, 0);
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
-        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE) { // Join: the passcode comes first
+        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !session_card()) { // Join: the passcode comes first
             entry_start(view);
-        } else if (answer == 1) { // Confirm
+        } else if (answer == 1) { // Confirm (a join with a session already up asks no passcode: the add-on is asked with no text)
             ensure_rows(); // find the message rows now, before the mod answers (the first search can take a moment)
             int r = start_card(c, view, option, NULL);
             rt_log("native ui: squad screen option %u confirmed in the game's dialog (%s)", option,
