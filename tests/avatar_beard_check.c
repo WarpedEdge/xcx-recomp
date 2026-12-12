@@ -60,6 +60,14 @@ const RtConfig *rt_config(void) { return &config; }
 
 #include "plat_mutex_check.h"   // the locks are checked: none is taken twice or released unheld
 
+// runtime/creator_ui.c reads the UI object's state word only while its page is committed. Here the page counts as given
+// back, so the creator is gone once its update stops, as before the question check (tests/avatar_hair_check.c covers it).
+int plat_mem_state(uint64_t addr, uint64_t limit, uint64_t *end) {
+    (void)addr;
+    *end = limit;
+    return PLAT_MEM_FREE;
+}
+
 static int writes;   // the picks file's writes
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     FILE *f = fopen(path, "wb");

@@ -654,6 +654,8 @@ class Emitter:
                 emit(i, '    ' + op(i, ins.code))
                 if self.romfs_mods and (hook := romfs_mods.after(mod, a)):
                     emit(i, '    ' + hook)   # read and written through the register planner, like the op
+                if self.avatar_hair and (hook := avatar_hair.after(mod, a)):
+                    emit(i, '    ' + hook)
                 if self.mod_state and (hook := mod_state.after(mod, a)):
                     emit(i, '    ' + hook)
                 if self.regions and (hook := regions.after(mod, a)):
@@ -1001,8 +1003,8 @@ def main():
                          'telling a broken callee from a generator bug)')
     ap.add_argument("--mod-menu-hook", action="store_true", help="validated XCX 2.0.0 registered Online-child insertion")
     ap.add_argument('--avatar-hair-hook', action='store_true',
-                    help="validated XCX 2.0.0 character creator hooks: every hairstyle of the avatar's gender on every face "
-                         '(docs/character-creator.md)')
+                    help='validated XCX 2.0.0 character creator hooks: every hairstyle of both genders on every face, the '
+                         "other gender's fitted to the head (docs/character-creator.md)")
     ap.add_argument('--emit-cache', action='store_true',
                     help=f'skip chunks whose inputs are unchanged since the last run into --out (<mod>/{EMIT_CACHE}); '
                          'for development builds that keep --out between runs')
