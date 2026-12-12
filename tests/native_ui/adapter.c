@@ -18,7 +18,8 @@ void rt_dispatch(Cpu *c){(void)c;abort();}
 // what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
 static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
-void rt_log(const char *s,...){(void)s;}
+static char rows_log[200];static unsigned rows_logs;
+void rt_log(const char *s,...){if(!strncmp(s,"native ui: message rows found",29)){va_list ap;va_start(ap,s);vsnprintf(rows_log,sizeof rows_log,s,ap);va_end(ap);rows_logs++;}} // the row search's line, to see which rows it looked for
 static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // the toast hold is real time; the fixture moves it by hand
 #define TOAST_NS 4000000000ull
 uint32_t mem_query(uint64_t p,RtMemoryInfo *i){i->base=p&~0xfffull;i->size=0x1000;i->perm=3;return 0;}
@@ -72,6 +73,7 @@ static unsigned fake_starts;static void fake_start(void){fake_starts++;}
 static unsigned toast_posts;static uint64_t toast_manager,toast_id;
 static unsigned busy_ons,busy_offs; // the game's busy window: each open and close
 // The details screen's guest calls and the clipboard.
+static unsigned status_reads,status_clears; // the notice manager's status read (0x928744) and set (0x928734): only the details screen's hooks make them
 static unsigned details_opens,status_calls;static int open_mode=-9;static char open_text[80],status_text[16],clip[80];static unsigned clip_calls;
 int plat_clipboard_set(const char *u){snprintf(clip,sizeof clip,"%s",u);clip_calls++;return 1;}
 // The passcode entry: the adapter starts text_entry_run on a thread of its own. The fixture starts none; it keeps the thread's function and runs it
@@ -97,7 +99,9 @@ uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
   if(fn==0x7000000000ull+0x40f1dc){assert(busy_ons==busy_offs);busy_ons++;}else{assert(busy_ons==busy_offs+1);busy_offs++;} // on only when off, off only when on
   return 0;}
  if(fn==0x7000000000ull+0x8f09a8){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);open_mode=(int)va_arg(ap,uint64_t);snprintf(open_text,sizeof open_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);details_opens++;return 0;}
- if(fn==0x7000000000ull+0x8f0c84||fn==0x7000000000ull+0x928744||fn==0x7000000000ull+0x928734||fn==0x7000000000ull+0x926058||fn==0x7000000000ull+0x926214||fn==0x7000000000ull+0x9172a0)return 0;
+ if(fn==0x7000000000ull+0x928744){status_reads++;return 0;}
+ if(fn==0x7000000000ull+0x928734){status_clears++;return 0;}
+ if(fn==0x7000000000ull+0x8f0c84||fn==0x7000000000ull+0x926058||fn==0x7000000000ull+0x926214||fn==0x7000000000ull+0x9172a0)return 0;
  if(fn==0x7000000000ull+0x9262cc){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);snprintf(status_text,sizeof status_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);status_calls++;return 0;}
  if(fn==0x7000000000ull+0x55f16c||fn==0x7000000000ull+0x915110)return 0x4242;
   abort();
@@ -359,6 +363,7 @@ int main(void){
  // Confirming found the spare message rows in the (fake) heap without changing them; the string after them is intact.
  for(unsigned k=0;k<MESSAGE_ROWS;++k)assert(row_says(k,NULL));
  assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->length+1,"neighbour"));
+ assert(region_calls>0&&rows_logs==1&&strstr(rows_log,"label row 0 (not searched")); // an add-on without details: the timer label row is not searched for
  assert(region_calls>0);unsigned searched=region_calls;confirms=1; // the next Confirm finds live copies and does not search again
  assert(state_hook(B+0x71631c)&&view_state()==0xc); // no report yet: keeps waiting
  assert(mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_report_message("beta",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,7,NULL));
@@ -423,6 +428,10 @@ int main(void){
   addon_test_override=&dets;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r);
   ST64((uint64_t)view_page+0x88,(uint64_t)view_page+0x300);ST8((uint64_t)view_page+0x94,0);publish(MOD_LOADED);fake_ret[2]=fake_ret[3]=2;
   OnlineAddonDetails d={.mode=ONLINE_ADDON_MODE_DEFAULT};
+  // Without details nothing of the details screen runs on a squad screen build: no status call, no label row. With it, the build clears the status.
+  { static OnlineAddon plain;plain=fake_addon;addon_test_override=&plain;unsigned reads=status_reads,clears=status_clears;
+    assert(hook(2,B+0x78bab4,0,0,&r)&&r==1&&status_reads==reads&&status_clears==clears);
+    addon_test_override=&dets;assert(hook(2,B+0x78bab4,0,0,&r)&&r==1&&status_clears==clears+1); }
   // The details hooks answer only while the screen is open, only at their own call site.
   assert(!hook(7,B+0x715c84,0,0,&r)&&!hook(8,B+0x715ca4,0,0,&r)&&!hook(9,B+0x715d78,0,0,&r));
   // A create that reports its passcode with the numbered wait: the busy window is up while it waits, then the screen opens with the code.

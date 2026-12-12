@@ -304,8 +304,10 @@ static int row_original_known[MESSAGE_ROWS];
 // Copies found earlier are checked and dropped when they no longer hold what was written (the table was reloaded); a search of
 // memory happens only while a row has no live copy, and at most ROW_SCANS times, so another language or a modified table costs a
 // few searches and no more.
+static unsigned rows_wanted(void) { return details_enabled() ? MESSAGE_ROWS : MESSAGE_LABEL_ROW; } // the timer label row is the last: only a details add-on borrows it
 static void ensure_rows(void) {
-    for (unsigned k = 0; k < MESSAGE_ROWS; k++) {
+    const unsigned wanted = rows_wanted();
+    for (unsigned k = 0; k < wanted; k++) {
         unsigned live = 0, length = message_text_row(k)->length;
         for (unsigned i = 0; i < row_copies[k]; i++)
             if (readable_writable(row_at[k][i], length + 1) && row_original_known[k] &&
@@ -315,14 +317,14 @@ static void ensure_rows(void) {
         row_copies[k] = live;
     }
     unsigned missing = 0;
-    for (unsigned k = 0; k < MESSAGE_ROWS; k++) missing += !row_copies[k];
+    for (unsigned k = 0; k < wanted; k++) missing += !row_copies[k];
     if (!missing || row_scans >= ROW_SCANS) return;
     row_scans++;
     uint64_t found[MESSAGE_ROWS][ROW_COPIES];
     unsigned have[MESSAGE_ROWS] = {0};
     uint64_t base, size, after = 0;
     while (rt_native_ui_next_region(after, &base, &size)) {
-        for (unsigned k = 0; k < MESSAGE_ROWS; k++) {
+        for (unsigned k = 0; k < wanted; k++) {
             if (row_copies[k]) continue;
             uint64_t at[ROW_COPIES];
             unsigned n = 0;
@@ -332,7 +334,7 @@ static void ensure_rows(void) {
         if (base + size <= after) break;
         after = base + size;
     }
-    for (unsigned k = 0; k < MESSAGE_ROWS; k++) {
+    for (unsigned k = 0; k < wanted; k++) {
         for (unsigned i = 0; i < have[k]; i++) row_at[k][row_copies[k]++] = found[k][i];
         if (have[k] && !row_original_known[k] && message_text_row(k)->length < sizeof row_original[k]) { // the bytes that matched the hash
             memcpy(row_original[k], (const void *)(uintptr_t)found[k][0], message_text_row(k)->length);
@@ -340,8 +342,8 @@ static void ensure_rows(void) {
             row_original_known[k] = 1;
         }
     }
-    rt_log("native ui: message rows found: %u, %u and %u copies, toast row %u", row_copies[0], row_copies[1], row_copies[2],
-           row_copies[MESSAGE_TOAST_ROW]);
+    rt_log("native ui: message rows found: %u, %u and %u copies, toast row %u, label row %u%s", row_copies[0], row_copies[1], row_copies[2],
+           row_copies[MESSAGE_TOAST_ROW], row_copies[MESSAGE_LABEL_ROW], wanted == MESSAGE_ROWS ? "" : " (not searched: no details screen)");
 }
 // The message id of a row that shows `text`: a row that already shows it, else the least recently used row, rewritten in
 // every copy. 0 when no row could be found.
@@ -684,8 +686,11 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         if (caller != MAIN + 0x78bab4) return 0;
         atomic_store(&details_open, 0); // a new squad screen view is being built: no details screen belongs to it
         atomic_store(&details_closing, 0);
-        { uint64_t manager = message_manager(); if (manager) call(c, 0x928734, 2, manager, 0, 0); } // an earlier start left status 1
-        details_label_restore();
+        if (details_enabled()) { // only the details screen leaves a status or a label behind: without it nothing else runs here
+            uint64_t manager = message_manager();
+            if (manager) call(c, 0x928734, 2, manager, 0, 0); // an earlier start left status 1
+            details_label_restore();
+        }
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_IDLE: // Squad screen's per-frame idle connection check
