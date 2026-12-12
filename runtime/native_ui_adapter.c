@@ -313,14 +313,21 @@ static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) 
     return r;
 }
 // The wait is over for this screen without the state hook having seen it end (the view was replaced or left, say when the game went back
-// to the title): close the window the wait opened, and forget the wait. Called from the squad screen's own hooks only: the state hook
-// when the view is in any other state than the wait's, and the idle hook, which runs only while the view is idle (state 0).
+// to the title): the wait is ended on the mod side, so no later report settles it, and the add-on is told to leave once when it had not
+// answered, as at the timeout; the window the wait opened is closed if it is up. Keyed on the wait, not on the window: a wait with no
+// dialog holder has no window and still ends. Called from the squad screen's own hooks only: the state hook when the view is in any
+// other state than the wait's, and the idle hook, which runs only while the view is idle (state 0).
 static void busy_abandon(Cpu *c) {
-    if (!busy_shown) return;
-    busy_set(c, 0);
+    if (waiting_option < 0 && !busy_shown) return;
+    busy_set(c, 0); // does nothing when no window is up
+    if (waiting_option < 0) return;
+    int refused = local_failure; // the add-on refused it: it knows, so there is nothing to tell it
     waiting_option = -1;
     local_failure = 0;
-    rt_log("native ui: the wait is no longer on this screen; its busy window is closed");
+    unsigned ended = mod_native_ui_end();
+    rt_log("native ui: the wait is no longer on this screen; it is ended and its busy window is closed");
+    const OnlineAddon *a = online_addon();
+    if (!refused && ended == MOD_NATIVE_PENDING && a && a->leave) a->leave();
 }
 static int squad_state(Cpu *c) {
     uint64_t view = c->x[0];

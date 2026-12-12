@@ -21,7 +21,8 @@ static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // th
 #define TOAST_NS 4000000000ull
 uint32_t mem_query(uint64_t p,RtMemoryInfo *i){i->base=p&~0xfffull;i->size=0x1000;i->perm=3;return 0;}
 extern uint64_t (*rt_native_ui_read64)(uint64_t);
-static uint64_t fake_guest_word(uint64_t a){return a==0x7001dfb000ull+0x608?0x7777:a==0x7001dc1410ull?0x1234:a==0x7001d54000ull+0xe40?0x5000:a==0x5000?0x9999:0;} // the dialog holder, and the message manager behind two pointers
+static int no_holder; // 1: the dialog holder word reads 0, so no busy window can open
+static uint64_t fake_guest_word(uint64_t a){return a==0x7001dfb000ull+0x608?0x7777:a==0x7001dc1410ull?(no_holder?0:0x1234):a==0x7001d54000ull+0xe40?0x5000:a==0x5000?0x9999:0;} // the dialog holder, and the message manager behind two pointers
 static unsigned wakes;static void wake(void){wakes++;}
 // A fake guest heap holding the message table's spare rows (the adapter searches it instead of the address space).
 extern int (*rt_native_ui_next_region)(uint64_t,uint64_t *,uint64_t *);
@@ -232,6 +233,27 @@ int main(void){
    assert(!online_addon_report(old,ONLINE_ADDON_OK,NULL)&&!online_addon_report(old,ONLINE_ADDON_FAILED,"Late.")&&state_hook(B+0x71631c)&&view_state()==0xc&&busy_ons==on+7&&busy_offs==off+6);
    unsigned open=OPEN_WAIT;assert(online_addon_report(open,ONLINE_ADDON_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0&&busy_offs==off+7);
    assert(!online_addon_report(open,ONLINE_ADDON_FAILED,NULL)&&!online_addon_report(old,ONLINE_ADDON_OK,NULL)&&!state_hook(B+0x71631c)&&busy_ons==on+7&&busy_offs==off+7);
+   fake_ret[2]=fake_ret[3]=2;
+   // Leaving the screen ends the wait, not only forgets it: no later report settles it, and the add-on is told once (leave), as at the timeout.
+   // By the state hook (the view is in another state):
+   {unsigned lv=fake_leaves;assert(confirm_option_fake(0xb)&&busy_ons==on+8);unsigned w=OPEN_WAIT;assert(w);
+    ST8((uint64_t)view_page+0x94,0x11);assert(!state_hook(B+0x71631c)&&busy_offs==off+8&&fake_leaves==lv+1);
+    assert(!online_addon_report(w,ONLINE_ADDON_OK,NULL)&&!online_addon_report(w,ONLINE_ADDON_FAILED,NULL)&&!OPEN_WAIT&&mod_native_ui_result()==MOD_NATIVE_PENDING);
+    assert(!state_hook(B+0x71631c)&&hook(3,B+0x71632c,0,0,&r)&&fake_leaves==lv+1&&busy_offs==off+8);ST8((uint64_t)view_page+0x94,0);} // the second look finds nothing: leave is not repeated
+   // By the idle hook:
+   {unsigned lv=fake_leaves;assert(confirm_option_fake(0xb)&&busy_ons==on+9);unsigned w=OPEN_WAIT;
+    ST8((uint64_t)view_page+0x94,0);assert(hook(3,B+0x71632c,0,0,&r)&&busy_offs==off+9&&fake_leaves==lv+1);
+    assert(!online_addon_report(w,ONLINE_ADDON_OK,NULL)&&!OPEN_WAIT);}
+   // With no dialog holder there is no window, and the wait is still ended and the add-on told (the end is keyed on the wait, not the window).
+   {unsigned lv=fake_leaves;no_holder=1;assert(confirm_option_fake(0xe)&&busy_ons==on+9);unsigned w=OPEN_WAIT;assert(w);
+    ST8((uint64_t)view_page+0x94,0);assert(hook(3,B+0x71632c,0,0,&r)&&busy_ons==on+9&&busy_offs==off+9&&fake_leaves==lv+1);
+    assert(!online_addon_report(w,ONLINE_ADDON_OK,NULL)&&!OPEN_WAIT);
+    assert(confirm_option_fake(0xb)&&!online_addon_report(w,ONLINE_ADDON_OK,NULL));unsigned w2=OPEN_WAIT;assert(w2&&w2!=w); // the next wait is not touched by the old number
+    ST8((uint64_t)view_page+0x94,0x11);assert(!state_hook(B+0x71631c)&&fake_leaves==lv+2);no_holder=0;ST8((uint64_t)view_page+0x94,0);}
+   // A wait that was answered before the screen was left, or refused at once, needs no leave: the add-on knows its own answer.
+   {unsigned lv=fake_leaves;assert(confirm_option_fake(0xb));assert(online_addon_report(OPEN_WAIT,ONLINE_ADDON_OK,NULL));
+    ST8((uint64_t)view_page+0x94,0);assert(hook(3,B+0x71632c,0,0,&r)&&fake_leaves==lv&&busy_offs==off+10);
+    fake_ret[2]=0;assert(confirm_option_fake(0xb)&&hook(3,B+0x71632c,0,0,&r)&&fake_leaves==lv);ST8((uint64_t)view_page+0x94,0);fake_ret[2]=2;}
    fake_ret[2]=fake_ret[3]=2;
   }
   fake_ret[1]=fake_ret[2]=fake_ret[3]=-1;
