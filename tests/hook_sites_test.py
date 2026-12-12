@@ -105,8 +105,9 @@ class HookSites(unittest.TestCase):
     def test_avatar_hair(self):
         self.check(avatar_hair)
         self.mismatch(avatar_hair)
-        self.refuses(avatar_hair, avatar_hair.HOOKS)
-        self.assertIn(f'{avatar_hair.AVT_READER:#x}', hook_checks.refusal({avatar_hair.AVT_READER}))
+        self.refuses(avatar_hair, avatar_hair.WORDS)
+        for site in (avatar_hair.AVT_READER, avatar_hair.ITEMS_DONE, avatar_hair.IBIND):   # an entry and two after sites
+            self.assertIn(f'{site:#x}', hook_checks.refusal({site}))
 
     def test_battle_results(self):
         self.check(battle_results)
