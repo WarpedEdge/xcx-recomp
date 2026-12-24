@@ -353,7 +353,7 @@ static uint64_t fit_word;
 #define FIT_FACE(w) ((uint32_t)((w) >> 8) & 0xffu)
 #define FIT_CROSS(w) ((uint32_t)((w) >> 16) & 1u)
 #define FIT_VALUES(w) ((uint32_t)((w) >> 18) & 1u)
-static uint64_t creator_hair;   // atomic: the creator's avatar's hair skin while bit 18 is set (avatar_hair_tick), else 0
+static uint64_t creator_hair[2];   // atomic each: the skins of the creator's avatar's hair and its Special piece, 0 for none, while bit 18 is set (avatar_hair_tick)
 
 // When the creator has closed (creator_ui() reads 0), forgets what it showed: fit_word w goes to 0, so the bind hook returns
 // at its first check from then on, and avatar_hair_tick publishes the next creator's hairstyle afresh. A word published
@@ -506,7 +506,12 @@ static void values_set(int where, const CreatorFit *v) {   // NULL: none
 }
 
 static uint64_t part_skin(uint64_t ctl, int k);
-#define CTL_HAIR_PART 6   // the model controller's part that holds the hair (CTL_PARTS below)
+#define CTL_HAIR_PART 6   // the model controller's part that holds the hair; the next holds the hairstyle's Special piece (CTL_PARTS below)
+
+static void creator_hair_note(uint64_t ui) {
+    uint64_t ctl = creator_ui_ctl(ui);
+    for (int k = 0; k < 2; k++) __atomic_store_n(&creator_hair[k], part_skin(ctl, CTL_HAIR_PART + k), __ATOMIC_RELEASE);
+}
 
 void avatar_hair_tick(uint64_t ui) {
     static uint32_t face_was = ~0u, row_was = ~0u, changes_was, gen;
@@ -516,14 +521,14 @@ void avatar_hair_tick(uint64_t ui) {
     uint32_t face = LD32(ui + CREATOR_UI_FACE), row = face < FACES ? shown_row(ui, face) : 0, changes = creator_fit_changes();
     // The model is built again at every change of the avatar, so its hair is looked up at every update. While the hairstyle
     // on show has no values this is not done.
-    if (valued) __atomic_store_n(&creator_hair, part_skin(creator_ui_ctl(ui), CTL_HAIR_PART), __ATOMIC_RELEASE);
+    if (valued) creator_hair_note(ui);
     if (face == face_was && row == row_was && changes == changes_was) return;
     if (face != face_was) cross = 0;
     if (face < FACES && row_gender(row) == !face_gender(face)) cross = 1;
     CreatorFit v;
     valued = fit_on() && row_gender(row) >= 0 && creator_fit_get(face, row_res[row], &v);
     values_set(IN_CREATOR, valued ? &v : NULL);
-    if (valued) __atomic_store_n(&creator_hair, part_skin(creator_ui_ctl(ui), CTL_HAIR_PART), __ATOMIC_RELEASE);
+    if (valued) creator_hair_note(ui);
     face_was = face, row_was = row, changes_was = changes, gen++;
     __atomic_store_n(&fit_word, (uint64_t)gen << 32 | (uint64_t)valued << 18 | (uint64_t)cross << 16 | (uint64_t)(face & 0xffu) << 8 | (row & 0xffu),
                      __ATOMIC_RELEASE);
@@ -693,7 +698,7 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 // which holds the skin the palette builder serves at UNIT_SKIN. A part is 0x180 bytes and the parts of the models of a
 // scene stand side by side, so what follows a part is another part, often another model's: only the part itself is read.
 #define CTL_PART 0x190
-#define CTL_PARTS 7             // CTL_HAIR_PART, the last, holds the hair; the others the clothes, the headgear and the head
+#define CTL_PARTS 8             // CTL_HAIR_PART and the one after it hold the hair and its Special piece; the others the clothes, the headgear and the head
 #define PART_UNIT 0xb0
 #define UNIT_SKIN 0x3e0
 #define FIELD_CTLS 8            // controllers kept; a place is taken back from a gone controller first (avatar_hair_field_ctl)
@@ -1089,7 +1094,7 @@ static int own_hair_known(uint32_t res, uint32_t print) {
 //
 // The model's clothes, headgear and head list the skeleton's hair bones too. While the record wears a hairstyle of the other
 // gender, a skin counts as a hair only when its bones sit where the other gender's do (skin_facts without a hairstyle word).
-// A hairstyle of the wearer's own gender has the same bones as the clothes, so it is told by its part (CTL_HAIR_PART). Either
+// A hairstyle of the wearer's own gender has the same bones as the clothes, so it is told by its part (CTL_HAIR_PART and on). Either
 // way it counts only for the model whose own part holds it: a companion
 // beside the player may be an avatar of the other gender, whose hair and clothes look the same to skin_facts. A copy is a
 // model player_model.c does not know (a cutscene's copy of the avatar, or another avatar whose holder was not found) or
@@ -1115,7 +1120,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
     int part = -1;
     for (int i = 0; i < FIELD_CTLS; i++)
         if (ctls[i].ctl && ctls[i].copy && (part = ctl_part_of(ctls[i].ctl, ctls[i].avatar, skin)) >= 0) {
-            if (by_part && part != CTL_HAIR_PART) return SKIN_NO_HAIR;
+            if (by_part && part < CTL_HAIR_PART) return SKIN_NO_HAIR;
             plat_mutex_lock(&fit_lock);
             int own = own_hair_known(res, print);
             plat_mutex_unlock(&fit_lock);
@@ -1125,7 +1130,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
     for (int i = 0; i < FIELD_CTLS && part < 0; i++)   // the copies were looked at above
         if (ctls[i].ctl && !ctls[i].copy) part = ctl_part_of(ctls[i].ctl, ctls[i].avatar, skin);
     if (part < 0) return SKIN_OTHERS;
-    if (by_part && part != CTL_HAIR_PART) return SKIN_NO_HAIR;
+    if (by_part && part < CTL_HAIR_PART) return SKIN_NO_HAIR;
     plat_mutex_lock(&fit_lock);
     if (!own_hair_known(res, print)) {
         own_hair[own_hairs % OWN_HAIRS].res = res;
@@ -1219,7 +1224,7 @@ void avatar_hair_ibind(Cpu *c, uint64_t skin, uint64_t elem) {
     // the creator shows a hairstyle of the other gender for this face, or one with values of the player's
     if ((FIT_CROSS(w) | FIT_VALUES(w)) && !fit_word_close(w)) {
         if (!fit_on()) return;
-        int own = FIT_VALUES(w) && skin == __atomic_load_n(&creator_hair, __ATOMIC_ACQUIRE);
+        int own = FIT_VALUES(w) && (skin == __atomic_load_n(&creator_hair[0], __ATOMIC_ACQUIRE) || skin == __atomic_load_n(&creator_hair[1], __ATOMIC_ACQUIRE));
         if (!own && !FIT_CROSS(w)) return;
         uint32_t face = FIT_FACE(w), row = FIT_ROW(w);
         int female = face_gender(face);
