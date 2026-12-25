@@ -15,6 +15,7 @@
 
 #include "achievements.h"
 #include "avatar_beard.h"
+#include "avatar_beard_fit.h"
 #include "avatar_hair.h"
 #include "creator_fit.h"
 #include "cfg.h"
