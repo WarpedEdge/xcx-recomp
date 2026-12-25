@@ -32,11 +32,9 @@
 #define MAIN_BASE 0x7000000000ull
 #define HIGE_CALLER (MAIN_BASE + 0x76d814)   // return address of the creator's category list's HigeType question
 #define UI_TAB 0x5fc          // u16: the creator's tab (below 3: the gender and base selection; 5: Hair)
-#define UI_CATEGORY 0x708     // u32: the category list's cursor
 #define UI_MUSTACHE 0x714     // u32: the Mustache grid's picked item; the record loader sets it to 0 or 1 (record bit 5)
 #define UI_BEARD 0x718        // u32: the Beard grid's picked item (record bit 6)
 #define UI_FOCUS 0x758        // u32: 1 while the grid has the focus
-#define UI_CATS 0x2918        // u64: the category list widget (36-byte items from +0x498 to +0x4a0, the kind at +0xa)
 #define UI_RECORD 0xac        // the avatar record the creator edits
 #define GRID_CURSOR 0xc       // u32 of the grid widget (creator_ui.h CREATOR_UI_GRID)
 #define GRID_ITEMS 0x850      // u64 begin and end of the grid's 12-byte items
@@ -685,15 +683,6 @@ int avatar_beard_hige(Cpu *c) {
 
 // ---- the creator UI's update
 
-static uint32_t cat_kind(uint64_t ui) {   // the kind of the category under the category list's cursor, 0 if unknown
-    uint64_t w = LD64(ui + UI_CATS);
-    if (!w) return 0;
-    uint64_t b = LD64(w + 0x498), e = LD64(w + 0x4a0);
-    uint32_t idx = LD32(ui + UI_CATEGORY);
-    if (e <= b || (e - b) % 36 || ((uint64_t)idx + 1) * 36 > e - b) return 0;   // idx + 1 in 64 bits: 0xffffffff is past the list
-    return LD16(b + (uint64_t)idx * 36 + 0xa);
-}
-
 static int grid_items(uint64_t g) {
     uint64_t b = LD64(g + GRID_ITEMS), e = LD64(g + GRID_ITEMS + 8);
     return e > b && (e - b) % 12 == 0 ? (int)((e - b) / 12) : 0;
@@ -726,7 +715,7 @@ void avatar_beard_tick(uint64_t ui) {
     static int grid_focused, cursor_fixes;   // a facial-hair grid had the focus on the last update; updates left to move its cursor
     int on_grid = 0;
     uint64_t g = LD64(ui + CREATOR_UI_GRID);
-    uint32_t kind = tab == 5 && LD32(ui + UI_FOCUS) == 1 && g ? cat_kind(ui) : 0;
+    uint32_t kind = tab == 5 && LD32(ui + UI_FOCUS) == 1 && g ? creator_ui_kind(ui) : 0;
     if (kind == KIND_MUSTACHE || kind == KIND_BEARD) {
         int beard = kind == KIND_BEARD, cur = (int)LD32(g + GRID_CURSOR), n = grid_items(g);
         on_grid = 1;

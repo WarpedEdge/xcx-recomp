@@ -68,12 +68,35 @@ Cost per frame in the field: with the record wearing a hairstyle of its own gend
 
 ### The player's own values
 
-A player can change how a hairstyle sits: a size in percent (50 to 150), a shift in millimetres (left, up and forward of the avatar, 100 either way) and a tilt in degrees (forward, 50 either way). The values belong to one hairstyle (its `ResourceID` in `ITM_AvatarHairList`) on one base face (0 to 13) and move the whole hairstyle, of either gender, in the creator, the field, a cutscene and the equipment screen. There is no menu for them yet: the test plan's line `modify hair` sets them ([testing.md](testing.md)).
+A player can change how a hairstyle sits: a size in percent (50 to 150), a shift in millimetres (left, up and forward of the avatar, 100 either way) and a tilt in degrees (forward, 50 either way). The values belong to one hairstyle (its `ResourceID` in `ITM_AvatarHairList`) on one base face (0 to 13) and move the whole hairstyle, of either gender, in the creator, the field, a cutscene and the equipment screen. The player sets them in the Modify window (below); a test plan's line `modify hair` sets them too ([testing.md](testing.md)).
 
 - They are kept in `creator-fit.txt` in the profile folder (`runtime/creator_fit.c`): a first line `xcx-creator-fit 1`, then `hair <face> <ResourceID> <size> <left> <up> <forward> <tilt>` per changed hairstyle, whole numbers. A hairstyle back at `100 0 0 0 0` has no line. The file is read once per run and written a second after the last change and when the game exits. A file with another first line or more than 512 lines is left as it is, and changes then last for the run only.
 - The size and the tilt are about the middle of the skull, 10 cm above the wearer's head joint. On a hairstyle of the wearer's own gender every bone's bind is multiplied by that one matrix, so the hair moves as one piece and keeps the game's animation. On a hairstyle of the other gender the matrix goes between the wearer's bind and the tune of the bone: the fitted hair is what moves.
 - A hair of the wearer's own gender can't be told from the clothes by its bones: the avatar's clothes and headgear list the same 32 `DJ_hair` bones, bound at the same places. It is told by its part of the model controller: of the eight, the seventh holds the hair and the eighth the hairstyle's Special piece, and the others the torso, the headgear, the arms, the legs and the head. In the creator the controller is `[[[UI+0x69b30]+0x28]+0x7e8]` (`creator_ui_ctl`); the avatar is built again at every change, so `avatar_hair_tick` reads the two parts' skins at every update while the hairstyle on show has values. In the field the kept controllers are used, as for a hairstyle of the other gender.
 - The facial-hair loop that hands over the field's models runs only at a model load. When a value changes, `avatar_hair_present` asks about the avatar controllers of the newest 16 loops, so a model that is already on screen takes the values too.
+
+### The Modify window
+
+The last row of the Hair tab's category list is **Modify**, with the worn hairstyle's picture. A on it shows the window: the same list with the rows Size, Left / Right, Up / Down, Back / Forward, Tilt and Reset, and over its first row the Size tab's slider with the value of the row under the cursor. Everything is the game's own widget; `runtime/creator_modify.c` fills them and reads the buttons.
+
+- **The number** goes from 0 to 100 and 50 is the hairstyle as the game has it. A step is 1 % of size, 2 mm or 1 degree, so the ends are the values' limits. To the right the hair grows, moves to the avatar's left (the right of the screen when it faces you), up or forward, or tilts forward.
+- **Buttons:** Up and Down choose the row, Left and Right change its value, A on Reset gives all five back, B goes back to the tab's list. The buttons that leave the tab or open another screen (L, R, X, a click of the left stick) close the window first; the camera and the VR room work as always.
+- **Saving:** each step is kept at once (`creator_fit_put`) and the avatar shows it at the next update. "Return to Base Selection" in the creator's question "Discard current edits and return to the base selection menu?" gives every hairstyle changed since the creator opened the values it had before; leaving over the Confirm tab keeps them.
+- **The text** comes from our translation tables (`UI_CREATOR_*` in `runtime/ui_text.h`), in the game's language, all nine.
+- **When there is no Modify row:** a mod has the list's layout (`10020_avatarmake_parts04.wilay`), our copy of it could not be made ([creator-layout.md](creator-layout.md)), or `XCX_HAIR_FIT=0`. The log has a line that starts with `creator modify: no Modify row`, except for the key.
+
+How it works, at the sites `recomp/avatar_hair.py` lists:
+
+- The row is one more 36-byte item in the list's vector, added after the game filled it and before it lays it out (`creator_modify_rows`). Its kind, `0x40`, is one the grid builder does not know, so the grid is hidden; so are the kinds of the window's rows.
+- The window puts seven items of ours in the vector and calls the game's own layout call (`main+0x5ad99c`). Going back calls the tab's list builder (`main+0x76d7b0`), so the tab's list is always the game's.
+- The row drawer writes a row's text from a message id. Ours have a valid id, and right after the game's call `creator_modify_label` sets our text by the pane's name (`main+0x55f448`). The rows without a picture answer the drawer with kind 12 ("Roots & Tips Color"), which has none.
+- The slider opens and closes as the Size tab does it (`main+0x76c5c0`, states 5 and 6). It lies over the list's first row, so that row is empty and the cursor can't reach it (`+0x35` of its button).
+- The events are the list of words the creator's update hands to `main+0x76a230`: A 4, B 2, X 8, L 0x10, R 0x20, the left stick clicked 0x400, and Up, Right, Down and Left 0x1000, 0x2000, 0x4000 and 0x8000 or those times 0x1000. Ours are taken out of the list before the game reads it.
+- With both facial hair rows the tab has 8 rows. The widget holds 7, so they are a window that moves by one row when the cursor goes past its end; the row left out is drawn into the layout's 8th pane, so all 8 are on screen ([creator-layout.md](creator-layout.md), "Using the 8th row"). The number of the row under the cursor therefore does not say what it is: `creator_ui_kind` does.
+
+`tests/creator_modify_check.py` runs the row, the window, a list of 8 and the discard on a made-up UI object.
+
+### Cost
 
 Without values a frame costs one more bit tested in the word `avatar_hair_ibind` reads anyway, and two loads in the present. With values the player's hair costs what a hairstyle of the other gender does (above). `XCX_HAIR_FIT=0` turns the values off with the fit.
 

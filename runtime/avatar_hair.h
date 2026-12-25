@@ -50,6 +50,8 @@ void avatar_hair_field_ctl(uint64_t ctl);
 // copy is kept and nothing changed.
 void avatar_hair_present(void);
 
+// 0 with XCX_HAIR_FIT=0: no hair is fitted, and the player's values are not shown.
+int avatar_hair_fit_on(void);
 // The base face (0 to 13) and the hairstyle's ResourceID the player's avatar has now: the ones on show while the creator is
 // up, else the record's. 0 when there are none (no save loaded, or a face or hair the creator does not list).
 int avatar_hair_worn(uint32_t *face, uint32_t *res);

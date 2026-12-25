@@ -1152,7 +1152,11 @@ static void check_test_cursor(void) {
     CHECK(!avatar_hair_test_cursor(A(ui), 9999) && get32(A(grid) + 0xc) == at, "a hairstyle the grid does not hold moved the cursor");
     put32(ui + CREATOR_UI_CATEGORY, 1);
     CHECK(!avatar_hair_test_cursor(A(ui), 100), "another category's grid was used");
-    put32(ui + CREATOR_UI_CATEGORY, 0);
+    // rows 2 to 8 of a list of 8: the first row shown is not Style
+    uint8_t *it = cats + 0x10;
+    put32(ui + CREATOR_UI_CATEGORY, 0), put16(it + CREATOR_ITEM_KIND, 7);
+    CHECK(!avatar_hair_test_cursor(A(ui), 100), "the first row's grid was used for Style's");
+    put16(it + CREATOR_ITEM_KIND, CREATOR_KIND_STYLE);
 }
 
 int main(int argc, char **argv) {
@@ -1265,6 +1269,10 @@ int main(int argc, char **argv) {
     creator_ui_seen(A(ui));
     ticks += CREATOR_UI_QUESTION_TICKS;
     CHECK(creator_ui() == 0, "question word left for longer than CREATOR_UI_QUESTION_TICKS: the creator is still up");
+    creator_ui_seen(A(ui));
+    put32(ui + CREATOR_UI_STATE, CREATOR_UI_QUESTION_EDIT);
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(creator_ui() == A(ui), "the question of an avatar being edited is on screen, the creator is gone");
     put32(ui + CREATOR_UI_STATE, 0);
 
     ticks += 100;

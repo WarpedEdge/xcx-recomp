@@ -175,7 +175,7 @@ void avatar_hair_setcursor(Cpu *c) {
 
 int avatar_hair_test_cursor(uint64_t ui, uint32_t res) {
     uint64_t grid = LD64(ui + CREATOR_UI_GRID);
-    if (!grid || LD16(ui + CREATOR_UI_TAB) != CREATOR_TAB_HAIR || LD32(ui + CREATOR_UI_CATEGORY) != 0) return 0;
+    if (!grid || LD16(ui + CREATOR_UI_TAB) != CREATOR_TAB_HAIR || creator_ui_kind(ui) != CREATOR_KIND_STYLE) return 0;
     uint64_t b = LD64(grid + GRID_ITEMS), e = LD64(grid + GRID_ITEMS + 8);
     for (uint32_t i = 0; b && e > b && i < (e - b) / ITEM_BYTES; i++) {
         uint32_t row = LD32(b + ITEM_BYTES * (uint64_t)i + 4);
@@ -193,9 +193,6 @@ void avatar_hair_picked(uint64_t ui, uint32_t row) {
 // The hair tab's category list (UI + CREATOR_UI_CATS) is a widget over 36-byte items. The Style row shows the worn
 // hairstyle's icon from an item of its own: kind 6 at +0xa, the row at +4, icon kind 5 (a hair icon) at +0xc, the gender
 // flags byte at +0xe.
-#define CAT_ITEMS 0x498   // u64: the first item, then (+8) the end
-#define CAT_BYTES 36
-#define CAT_KIND_STYLE 6
 #define CAT_ICON_HAIR 5
 // The hair tab lists at most seven categories (Style, Special, the three colours, Mustache and Beard). A list longer than
 // this is not that list (a bad end pointer) and is left alone, so the hook writes nothing past a real list's end.
@@ -205,13 +202,13 @@ void avatar_hair_cats(uint64_t ui) {
     uint32_t face = LD32(ui + CREATOR_UI_FACE);
     uint64_t w = LD64(ui + CREATOR_UI_CATS);
     if (face >= FACES || !w) return;
-    uint64_t b = LD64(w + CAT_ITEMS), e = LD64(w + CAT_ITEMS + 8);
-    if (e < b || (e - b) % CAT_BYTES) return;
-    if (e - b > CAT_MAX_ITEMS * CAT_BYTES) return;
+    uint64_t b = LD64(w + CREATOR_LIST_ITEMS), e = LD64(w + CREATOR_LIST_ITEMS + 8);
+    if (e < b || (e - b) % CREATOR_ITEM_BYTES) return;
+    if (e - b > CAT_MAX_ITEMS * CREATOR_ITEM_BYTES) return;
     uint32_t wf = LD32(ui + CREATOR_UI_GENDER) & 0xffu;
-    for (uint64_t it = b; it < e; it += CAT_BYTES) {
+    for (uint64_t it = b; it < e; it += CREATOR_ITEM_BYTES) {
         int rg = row_gender(LD32(it + 4));
-        if (LD16(it + 0xa) == CAT_KIND_STYLE && LD16(it + 0xc) == CAT_ICON_HAIR && rg >= 0)
+        if (LD16(it + CREATOR_ITEM_KIND) == CREATOR_KIND_STYLE && LD16(it + 0xc) == CAT_ICON_HAIR && rg >= 0)
             ST8(it + 0xe, rg == face_gender(face) ? wf : wf ^ 1u);
     }
 }
@@ -249,7 +246,7 @@ typedef struct { uint8_t row; uint16_t res; double scale, x, y, z, tilt; } HairF
 // since a male head's ear sits further back than a female hair's cutout. A male hair on a female head has no tune.
 static const FitTune tune_cap = {1.06, 0.0, -0.028}, tune_side = {1.0, 0.005, -0.043};
 
-static int fit_on(void) {
+int avatar_hair_fit_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *v = cfg_get("XCX_HAIR_FIT");
@@ -416,7 +413,7 @@ static int rig_same(const Rig *a, const Rig *b) {
 // at once: the skeleton files do not change. Before that it clears the creator's hairstyle word at the close. Keeping a
 // copy changes nothing in the game.
 void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
-    if (!fit_on()) return;
+    if (!avatar_hair_fit_on()) return;
     uint64_t w = __atomic_load_n(&fit_word, __ATOMIC_ACQUIRE);
     if (w) fit_word_close(w);
     if (__atomic_load_n(&creator_was_up, __ATOMIC_ACQUIRE) && __atomic_load_n(&kept[0], __ATOMIC_ACQUIRE) &&
@@ -484,7 +481,7 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr) {
 // worn one.
 static uint32_t shown_row(uint64_t ui, uint32_t face) {
     uint64_t grid = LD64(ui + CREATOR_UI_GRID);
-    if (grid && LD16(ui + CREATOR_UI_TAB) == CREATOR_TAB_HAIR && LD32(ui + CREATOR_UI_CATEGORY) == 0 && LD32(ui + CREATOR_UI_FOCUS) == 1) {
+    if (grid && LD16(ui + CREATOR_UI_TAB) == CREATOR_TAB_HAIR && creator_ui_kind(ui) == CREATOR_KIND_STYLE && LD32(ui + CREATOR_UI_FOCUS) == 1) {
         uint64_t b = LD64(grid + GRID_ITEMS), e = LD64(grid + GRID_ITEMS + 8);
         uint32_t i = LD32(grid + GRID_CURSOR);
         if (b && e > b && i < (e - b) / ITEM_BYTES) return LD32(b + ITEM_BYTES * (uint64_t)i + 4);
@@ -526,7 +523,7 @@ void avatar_hair_tick(uint64_t ui) {
     if (face != face_was) cross = 0;
     if (face < FACES && row_gender(row) == !face_gender(face)) cross = 1;
     CreatorFit v;
-    valued = fit_on() && row_gender(row) >= 0 && creator_fit_get(face, row_res[row], &v);
+    valued = avatar_hair_fit_on() && row_gender(row) >= 0 && creator_fit_get(face, row_res[row], &v);
     values_set(IN_CREATOR, valued ? &v : NULL);
     if (valued) creator_hair_note(ui);
     face_was = face, row_was = row, changes_was = changes, gen++;
@@ -886,13 +883,13 @@ void avatar_hair_present(void) {
     uint32_t changes = creator_fit_changes();
     if (changes != changes_was) {   // never while no hairstyle has values
         changes_was = changes;
-        if (fit_on()) field_values_changed();
+        if (avatar_hair_fit_on()) field_values_changed();
     }
     if (!__atomic_load_n(&copies_kept, __ATOMIC_RELAXED)) return;
     uint64_t now = frame_step_ticks();
     if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
     asked_at = now + 1;
-    if (!fit_on()) return;
+    if (!avatar_hair_fit_on()) return;
     struct { uint64_t ctl; uint32_t avatar; int ask; } copies[FIELD_CTLS];
     int n = 0;
     plat_mutex_lock(&field_lock);
@@ -1029,7 +1026,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     // Not gated on the creator: the creator's own fit runs while it is up, and field_ibind leaves the field's fit off for as
     // long (creator_ui), so a model the game rebuilds in that window (a creator opened from the field) is kept here and
     // fitted as soon as the creator has closed, without waiting for another loop.
-    if (!ctl || !fit_on()) return;
+    if (!ctl || !avatar_hair_fit_on()) return;
     uint32_t avatar = LD32(ctl + CTL_FLAGS) & AVATAR_MASK;
     if (avatar == AVATAR_MALE || avatar == AVATAR_FEMALE) {
         static unsigned next;
@@ -1223,7 +1220,7 @@ void avatar_hair_ibind(Cpu *c, uint64_t skin, uint64_t elem) {
     uint64_t w = __atomic_load_n(&fit_word, __ATOMIC_ACQUIRE);
     // the creator shows a hairstyle of the other gender for this face, or one with values of the player's
     if ((FIT_CROSS(w) | FIT_VALUES(w)) && !fit_word_close(w)) {
-        if (!fit_on()) return;
+        if (!avatar_hair_fit_on()) return;
         int own = FIT_VALUES(w) && (skin == __atomic_load_n(&creator_hair[0], __ATOMIC_ACQUIRE) || skin == __atomic_load_n(&creator_hair[1], __ATOMIC_ACQUIRE));
         if (!own && !FIT_CROSS(w)) return;
         uint32_t face = FIT_FACE(w), row = FIT_ROW(w);
