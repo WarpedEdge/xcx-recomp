@@ -1217,7 +1217,7 @@ HAIR_BUILT = re.compile(r'^fc\d{6}: ')   # tools/beard_mod.py prints one such li
 
 def facial_hair(ctx):
     """The player's choice for this folder (installer/cli.py build: the command line's, else the recorded one)."""
-    return bool(getattr(ctx.options, 'facial_hair', False))
+    return bool(getattr(getattr(ctx, 'options', None), 'facial_hair', False))
 
 
 def hair_mod_folder(ctx):
