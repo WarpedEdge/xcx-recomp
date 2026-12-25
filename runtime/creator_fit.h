@@ -1,10 +1,11 @@
-// The player's own fit of a hairstyle: a size, a shift and a tilt per base face and hairstyle, kept in
-// <profile>/creator-fit.txt (docs/character-creator.md, "The player's own values"). runtime/avatar_hair.c applies them.
+// The player's own fit of a hairstyle, a mustache or a beard: a size, a shift and a tilt per base face and style, kept in
+// <profile>/creator-fit.txt (docs/character-creator.md, "The player's own values"). runtime/avatar_hair.c applies those of
+// a hairstyle, runtime/avatar_beard_fit.c those of facial hair.
 // Built in every build; only builds lifted with gen.py --avatar-hair-hook ask for values, and the file is first read then.
 #pragma once
 #include <stdint.h>
 
-// size in percent of the hairstyle's own; x, y and z in millimetres to the avatar's left, up and forward; tilt in degrees,
+// size in percent of the style's own; x, y and z in millimetres to the avatar's left, up and forward; tilt in degrees,
 // forward positive. The limits hold for a line of the file and for creator_fit_put.
 typedef struct { int16_t size, x, y, z, tilt; } CreatorFit;
 #define CREATOR_FIT_SIZE_MIN 50
@@ -18,6 +19,11 @@ typedef struct { int16_t size, x, y, z, tilt; } CreatorFit;
 int creator_fit_get(uint32_t face, uint32_t item, CreatorFit *out);
 // Keeps v for it; the unchanged hairstyle's values remove its line. 0 when v, the face or the item is outside the limits.
 int creator_fit_put(uint32_t face, uint32_t item, CreatorFit v);
+// The same for a style of facial hair on a male face (0 to 6): style 1 and up of the head mod's Mustache (beard 0) or Beard
+// (beard 1) list. styles is the mod's hash of its style list (avatar_beard_installed), since another list has another
+// style at that number: values made from one list are kept, and are not found, under another.
+int creator_fit_get_facial(uint32_t face, int beard, uint32_t style, uint64_t styles, CreatorFit *out);
+int creator_fit_put_facial(uint32_t face, int beard, uint32_t style, uint64_t styles, CreatorFit v);
 // Goes up with every change of a value (and once when the file is read with lines in it): one atomic load.
 uint32_t creator_fit_changes(void);
 // Each present (runtime/boot.c rt_frame_presented): writes the file once nothing changed for a second. One atomic load

@@ -14,6 +14,9 @@
 //                              the player's own values for the hairstyle and face the avatar has now, in the creator or the
 //                              field (runtime/creator_fit.h has the units). They go to the profile's creator-fit.txt like
 //                              any others; 100 0 0 0 0 takes them out again.
+//   modify mustache|beard <size> <x> <y> <z> <tilt>
+//                              the same for the Mustache or Beard style the avatar has now. They show on a head of the
+//                              facial hair head mod.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,18 +158,25 @@ static int line_hair(const char *args, uint64_t frame) {
 
 static int line_modify(const char *args, uint64_t frame) {
     (void)frame;
+    char what[9];
     int size, x, y, z, tilt, end = 0;
-    if (sscanf(args, "hair %4d %4d %4d %4d %4d %n", &size, &x, &y, &z, &tilt, &end) != 5 || args[end]) {
-        rt_log("menu: test modify %.60s: not hair <size> <x> <y> <z> <tilt>", args);
+    int got = sscanf(args, "%8s %4d %4d %4d %4d %4d %n", what, &size, &x, &y, &z, &tilt, &end);
+    int hair = got == 6 && !strcmp(what, "hair"), beard = got == 6 && !strcmp(what, "beard"), mustache = got == 6 && !strcmp(what, "mustache");
+    if (!(hair || beard || mustache) || args[end]) {
+        rt_log("menu: test modify %.60s: not hair|mustache|beard <size> <x> <y> <z> <tilt>", args);
         return 0;
     }
-    uint32_t face, res;
-    if (!avatar_hair_worn(&face, &res))
-        rt_log("menu: test modify %.60s: NOT set (no avatar with one of the creator's hairstyles)", args);
-    else if (!creator_fit_put(face, res, (CreatorFit){(int16_t)size, (int16_t)x, (int16_t)y, (int16_t)z, (int16_t)tilt}))
+    CreatorFit v = {(int16_t)size, (int16_t)x, (int16_t)y, (int16_t)z, (int16_t)tilt};
+    uint32_t face, item, style[2], n[2];
+    uint64_t styles = 0;
+    int worn = hair ? avatar_hair_worn(&face, &item) : avatar_beard_worn(&face, style) && avatar_beard_installed(n, &styles);
+    if (worn && !hair) worn = (item = style[beard]) != 0;
+    if (!worn)
+        rt_log("menu: test modify %.60s: NOT set (no avatar with %s)", args, hair ? "one of the creator's hairstyles" : "a style of the facial hair head mod");
+    else if (!(hair ? creator_fit_put(face, item, v) : creator_fit_put_facial(face, beard, item, styles, v)))
         rt_log("menu: test modify %.60s: NOT set (outside the limits)", args);
     else
-        rt_log("menu: test modify %.60s: set for hairstyle %u on face %u", args, res, face);
+        rt_log("menu: test modify %.60s: set for %s %u on face %u", args, hair ? "hairstyle" : what, item, face);
     return 0;
 }
 
