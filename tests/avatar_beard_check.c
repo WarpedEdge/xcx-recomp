@@ -1188,10 +1188,12 @@ static void check_values(void) {
     CHECK(STAYS(skin, 0) && STAYS(skin, 34) && STAYS(skin, 54) && STAYS(skin, 68) && STAYS(skin, 69), "a bone of the face or of the beard moved");
     CHECK(STAYS(other, 35), "another skin moved");
 
-    // the beard has its own values, about its own point: x1.5, and a tilt of 30 degrees that moves what is above it forward
+    // the beard has its own values, about its own point: x1.5 (which also goes 4 mm forward, x0.5 the same), and a tilt of 30 degrees that moves what is above it forward
     set_values(0, 1, 2, 150, 0, 0, 0, 0);
-    CHECK(lands(skin, 54, 0, 1.583, 0.069, 0, 1.583, 0.069) && lands(skin, 68, 0.02, 1.573, 0.059, 0.03, 1.568, 0.054), "the beard's size is not about its point");
+    CHECK(lands(skin, 54, 0, 1.583, 0.069, 0, 1.583, 0.073) && lands(skin, 68, 0.02, 1.573, 0.059, 0.03, 1.568, 0.058), "the beard's size is not about its point");
     CHECK(lands(skin, 35, 0, 0, 0, 0.01, -0.02, 0.03) && STAYS(skin, 34), "the beard's values changed the mustache or the face");
+    set_values(0, 1, 2, 50, 0, 0, 0, 0);
+    CHECK(lands(skin, 54, 0.02, 1.573, 0.059, 0.01, 1.578, 0.068), "the beard at half its size");
     set_values(0, 1, 2, 100, 0, 0, 0, 30);
     CHECK(lands(skin, 60, 0, 1.593, 0.069, 0, 1.583 + 0.01 * sqrt(0.75), 0.069 + 0.01 * 0.5), "the beard's tilt");
 

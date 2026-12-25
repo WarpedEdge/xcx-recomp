@@ -18,6 +18,11 @@
 #define SKIN_DATA 0x40            // the skin's model data: a "DMXM" file, at +8 the offset of its models, there at +MODEL_BONES the bone count
 #define MODEL_MAGIC 0x4d584d44
 #define MODEL_BONES 104
+// A style is a shell 1 to 3 mm over a curved face, so at another size than its own a part of it sinks under the skin: the parts
+// behind its front point move back when it grows, the ones of a flatter curve come to lie deeper when it shrinks. For each
+// 100 % of change it goes this much forward, in meters: 1.2 mm at 115 %. Worked out on the seven faces with the donors' 12
+// styles at 80 to 125 %: beside no forward move it halves what sinks in front of small ones and leaves next to none of large ones.
+#define SIZE_FORWARD 0.008f
 
 typedef struct { int moved; uint32_t bones, first, last; float m[4][4]; } Piece;   // m: four columns, the change in the model's space
 typedef struct { uint64_t ctl; uint32_t face, style[2]; Piece piece[2]; } Worn;     // piece[0] the Mustache, [1] the Beard
@@ -47,12 +52,12 @@ void avatar_beard_fit_dressed(uint64_t ctl, uint32_t face, const uint32_t style[
 }
 
 // The values as a change of the model's space: scaled and tilted (about the left-right axis) about the style's own point,
-// which lies on the skin, then shifted.
+// which lies at its front, then shifted; another size also brings it forward a little (SIZE_FORWARD).
 static void piece_matrix(Piece *p, const CreatorFit *v, const AvatarBeardBones *b) {
     float s = (float)v->size / 100.0f, a = (float)v->tilt * 3.14159265f / 180.0f, cs = s * cosf(a), sn = s * sinf(a);
     float x = (float)b->x / 1000.0f, y = (float)b->y / 1000.0f, z = (float)b->z / 1000.0f;
     const float m[4][4] = {{s, 0, 0, 0}, {0, cs, sn, 0}, {0, -sn, cs, 0},
-                           {x - s * x + (float)v->x / 1000.0f, y - cs * y + sn * z + (float)v->y / 1000.0f, z - sn * y - cs * z + (float)v->z / 1000.0f, 1}};
+                           {x - s * x + (float)v->x / 1000.0f, y - cs * y + sn * z + (float)v->y / 1000.0f, z - sn * y - cs * z + (float)v->z / 1000.0f + SIZE_FORWARD * fabsf(s - 1), 1}};
     memcpy(p->m, m, sizeof m);
     p->moved = 1, p->bones = b->bones, p->first = b->first, p->last = b->last;
 }

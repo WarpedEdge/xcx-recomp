@@ -35,8 +35,7 @@ void avatar_hair_tick(uint64_t ui);
 // The fit, off with XCX_HAIR_FIT=0. After the pose feed's store of one skin bone's pose (main+0x317a60; wrap = x0, chr = x19):
 // keeps the creator's male and female skeletons, which the game poses before the creator is up. After the palette builder's
 // last load of a bone's inverse bind (main+0x9bca1c; skin = x19, elem = x9, the matrix in v2, v3, v4,
-// v6; bone is the skin bone's number): while the creator
-// is up, a bone of a hair cut for the other gender gets the wearer's bind, scaled and shifted to the head, and a bone of a
+// v6; bone is the skin bone's number): while the creator is up, a bone of a hair cut for the other gender gets the wearer's bind, scaled and shifted to the head, and a bone of a
 // hair with values of the player's (runtime/creator_fit.h) gets those; outside it, a bone of the hair of the player's own
 // avatar, while the hairstyle the player's record wears is the other gender's or has such values.
 void avatar_hair_pose(uint64_t wrap, uint64_t chr);
