@@ -280,6 +280,18 @@ static uint8_t *make_rig_head(int g, double head) {
 }
 static uint8_t *make_rig(int g) { return make_rig_head(g, head_y[g]); }
 
+// Gives a skin a model file: the header's third word says where the bounding box is, and id is the box's first word, so two skins
+// are of the same file when their ids are the same.
+static void model_file(uint8_t *skin, uint32_t id) {
+    static _Alignas(16) uint8_t files[16][0x60];
+    if (id >= 16) {
+        printf("fatal no model file %u\n", id);
+        exit(2);
+    }
+    put32(files[id], 0x4d584d44), put32(files[id] + 8, 0x40), put32(files[id] + 0x40, id);
+    put64(skin + 0x40, A(files[id]));
+}
+
 // A skin of a model whose bones are the listed bones of gender g's skeleton (plus one bone no skeleton has), each bound
 // with the inverse of its world position there. A head model lists FC_face too.
 static uint8_t *make_skin(int g, int head_model, uint8_t **table) {
@@ -297,6 +309,7 @@ static uint8_t *make_skin(int g, int head_model, uint8_t **table) {
         memcpy(el + 0x38, m, sizeof m);
     }
     put64(skin + 0x130, A(tbl));
+    model_file(skin, 0);
     *table = tbl;
     return skin;
 }
@@ -1054,6 +1067,8 @@ static void check_field_values(void) {
     if (NO_FIELD) return;
     answers_reset();
     uint8_t *block = calloc(1, 0x4000), *tbl[10], *skin[10];
+    uint8_t heads[4][0x200] = {{0}}, *head = heads[0], *head_same = heads[1], *head_other = heads[2], *no_head = heads[3];
+    model_file(head, 8), model_file(head_same, 8), model_file(head_other, 9);   // no_head: no model file
     enum { HAIR, HAT, COAT, HIRED_HAIR, COPY_HAIR, COPY_HAT, PREVIEW_HAIR, PIECE, WOMAN_HAIR, WOMAN_PIECE };
     for (int i = 0; i < 10; i++) skin[i] = place_skin(block + 0x300 * i, i >= WOMAN_HAIR, &tbl[i]);
     other_file(tbl[PIECE], 3), other_file(tbl[WOMAN_PIECE], 4);
@@ -1063,6 +1078,7 @@ static void check_field_values(void) {
     hold(&hired, 6, skin[HIRED_HAIR]);
     hold(&copy, 1, skin[COPY_HAT]), hold(&copy, 6, skin[COPY_HAIR]);
     hold(&preview, 6, skin[PREVIEW_HAIR]);
+    hold(&player, 5, head), hold(&hired, 5, head_same), hold(&copy, 5, head_same), hold(&preview, 5, head_same);
     answer(A(player.ctl), PLAYER_MODEL_YES);
     answer(A(hired.ctl), PLAYER_MODEL_NO);
     answer(A(copy.ctl), PLAYER_MODEL_UNKNOWN);
@@ -1093,6 +1109,28 @@ static void check_field_values(void) {
     CHECK(!unchanged(skin[PREVIEW_HAIR], elem(tbl[PREVIEW_HAIR], 1)), "field values: the preview's hair not moved");
     CHECK(unchanged(skin[COPY_HAT], elem(tbl[COPY_HAT], 1)), "field values: the copy's hat changed");
     CHECK(unchanged(skin[HIRED_HAIR], elem(tbl[HIRED_HAIR], 1)), "field values: another avatar's hair moved");
+    // the preview shows a hired avatar: another face, or another hairstyle whose bone table is the same (72 and 84), or a head
+    // that can't be read. A change of the preview is a new model, so its hair is asked about afresh
+    static const struct { int head; uint32_t hair; int moved; const char *what; } wears[] = {
+        {2, 0, 0, "another face"}, {1, 1, 0, "another hairstyle with the same bones"}, {2, 1, 0, "another face and hairstyle"},
+        {3, 0, 0, "a head not read"}, {1, 0, 1, "the player's face and hairstyle"}};
+    for (size_t i = 0; i < sizeof wears / sizeof *wears; i++) {
+        hold(&preview, 5, wears[i].head == 3 ? no_head : heads[wears[i].head]), model_file(skin[PREVIEW_HAIR], wears[i].hair);
+        hold(&copy, 5, wears[i].head == 3 ? no_head : heads[wears[i].head]), model_file(skin[COPY_HAIR], wears[i].hair);
+        answer(A(preview.ctl), PLAYER_MODEL_NO), loop(&preview);
+        answer(A(preview.ctl), PLAYER_MODEL_PREVIEW), loop(&preview);
+        CHECK(unchanged(skin[PREVIEW_HAIR], elem(tbl[PREVIEW_HAIR], 1)) != wears[i].moved, "a preview with %s: %s", wears[i].what, wears[i].moved ? "no values" : "the player's values");
+        CHECK(unchanged(skin[COPY_HAIR], elem(tbl[COPY_HAIR], 1)) != wears[i].moved, "a copy with %s: %s", wears[i].what, wears[i].moved ? "no values" : "the player's values");
+        CHECK(!unchanged(skin[HAIR], elem(tbl[HAIR], 1)), "the player's hair lost its values beside a preview with %s", wears[i].what);
+    }
+    // a preview drawn before its head is in its part takes the values when it is asked about again
+    hold(&preview, 5, no_head);
+    answer(A(preview.ctl), PLAYER_MODEL_NO), loop(&preview);
+    answer(A(preview.ctl), PLAYER_MODEL_PREVIEW), loop(&preview);
+    CHECK(unchanged(skin[PREVIEW_HAIR], elem(tbl[PREVIEW_HAIR], 1)), "a preview without its head took the values");
+    hold(&preview, 5, head_same);
+    ticks += 30;
+    CHECK(!unchanged(skin[PREVIEW_HAIR], elem(tbl[PREVIEW_HAIR], 1)), "a preview whose head came later has no values");
     // the next values show on the same model with no question asked
     q = questions;
     values(0, 100, 100, 0, 5, 0, 0);
@@ -1115,6 +1153,18 @@ static void check_field_values(void) {
     CHECK(unchanged(skin[HAIR], elem(tbl[HAIR], 1)), "a freed model's hair was moved");
     gone = 0;
     values(0, 0, 100, 0, 0, 0, 0), avatar_hair_present();
+    // the player's loop runs again now and then: after more other models than the list holds it is still asked about
+    enum { OTHERS = 20 };
+    Ctl others[OTHERS];
+    for (int i = 0; i < OTHERS; i++) {
+        others[i] = make_ctl(0xc);
+        loop(&others[i]);
+        if (i == 9) loop(&player);
+    }
+    values(0, 100, 120, 0, 0, 0, 0), avatar_hair_present();
+    CHECK(!unchanged(skin[HAIR], elem(tbl[HAIR], 1)), "the player's model dropped out of the list after %d others", OTHERS);
+    for (int i = 0; i < OTHERS; i++) free_ctl(&others[i]);
+    values(0, 0, 100, 0, 0, 0, 0), avatar_hair_present();
 
     // a female hairstyle on the male face: fitted without values, and with them the fitted hair moves as one piece
     hold(&player, 6, skin[WOMAN_HAIR]), hold(&player, SPECIAL, skin[WOMAN_PIECE]);
@@ -1128,6 +1178,15 @@ static void check_field_values(void) {
     ibind(skin[WOMAN_HAIR], elem(tbl[WOMAN_HAIR], 1), m);
     CHECK(is_scale_shift(m, 1.2, 0.010, -0.2 * hc - 0.020 - (hm + 0.15), 0.030 - 0.08), "other gender, values: %f %f %f %f", m[0], m[12], m[13], m[14]);
     CHECK(unchanged(skin[HAT], elem(tbl[HAT], 1)), "other gender, values: the hat changed");
+    // another avatar's copy in a female hair with the same bones: the fit, but not the values
+    memcpy(tbl[COPY_HAIR], tbl[WOMAN_HAIR], 0x2000), model_file(skin[COPY_HAIR], 0), hold(&copy, 5, head_other);
+    loop(&copy);
+    ibind(skin[COPY_HAIR], elem(tbl[COPY_HAIR], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "other gender, a copy with another face: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    hold(&copy, 5, head_same);
+    ticks += 30;
+    ibind(skin[COPY_HAIR], elem(tbl[COPY_HAIR], 1), m);
+    CHECK(is_scale_shift(m, 1.2, 0.010, -0.2 * hc - 0.020 - (hm + 0.15), 0.030 - 0.08), "other gender, the player's copy: %f %f %f %f", m[0], m[12], m[13], m[14]);
     values(0, 0, 100, 0, 0, 0, 0), avatar_hair_present();
     ibind(skin[WOMAN_HAIR], elem(tbl[WOMAN_HAIR], 1), m);
     CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "other gender, values taken out: %f %f %f", m[12], m[13], m[14]);
