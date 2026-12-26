@@ -461,10 +461,13 @@ static int event_taken(Cpu *c, uint64_t ui, uint32_t e) {
         window_open(c, ui);
         return 1;
     }
+    // The game's list goes round with Up and Down, and Left and Right take its first and its last row, but it knows only the
+    // 7 rows it holds. In a list of 8, a move that has to end on the row left out shows the other 7, the cursor on that row.
     uint32_t row = LD32(ui + CREATOR_UI_CATEGORY);
-    if (list.eight && (list.offset ? EV_UP(e) && row == 0 : EV_DOWN(e) && row == ROWS - 1)) {
+    int over = (EV_UP(e) && row == 0) || (EV_DOWN(e) && row == ROWS - 1);
+    if (list.eight && (over || (list.offset ? EV_LEFT(e) : EV_RIGHT(e)))) {
         list.offset = !list.offset;
-        list_again(c, ui, row);
+        list_again(c, ui, list.offset ? ROWS - 1 : 0);
         sound(c, ui, UI_SOUND_CURSOR);
         return 1;
     }

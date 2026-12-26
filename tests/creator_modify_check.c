@@ -111,7 +111,7 @@ static void build(void) {   // main+0x76d7b0
     for (int i = 0; i < game_rows; i++) {
         put16(items + 36 * i, (uint16_t)(0x5f5 + i));
         put32(items + 36 * i + 4, 40u + (uint32_t)i);
-        put16(items + 36 * i + CREATOR_ITEM_KIND, game_rows == 7 ? kinds[i] : (uint16_t[]){6, 7, 10, 11, 12}[i]);
+        put16(items + 36 * i + CREATOR_ITEM_KIND, game_rows == 7 ? kinds[i] : game_rows == 6 ? (uint16_t[]){6, 7, 9, 10, 11, 12}[i] : (uint16_t[]){6, 7, 10, 11, 12}[i]);
     }
     put64(cats + CREATOR_LIST_ITEMS, A(items)), put64(cats + CREATOR_LIST_ITEMS + 8, A(items) + 36u * (uint64_t)game_rows);
     put64(cats + CREATOR_LIST_ITEMS + 16, A(items) + sizeof items);
@@ -152,10 +152,14 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     return 0;
 }
 
-// Up and Down as main+0x775468 and main+0x7757b4 take them, then the update's other half.
-static void game_move(int by) {
-    int at = (int)get32(cats + 0xc) + by;
-    if (at >= 0 && at < count() && cats[0x1c0 + 56 * at + 0x35]) put32(cats + 0xc, (uint32_t)at);
+// The directions as the game's list takes them (main+0x5f1f2c): Up and Down go round, Left and Right take the first and the
+// last row. A row that is off is passed over; where there is none beyond it the cursor stays. Then the update's other half.
+enum { GO_UP, GO_DOWN, GO_FIRST, GO_LAST };
+static void game_move(int go) {
+    int n = count(), was = (int)get32(cats + 0xc), up = go == GO_UP || go == GO_LAST;
+    int at = go == GO_FIRST ? 0 : go == GO_LAST ? n - 1 : (was + (up ? n - 1 : 1)) % n;
+    while (at >= 0 && at < n && !cats[0x1c0 + 56 * at + 0x35]) at += up ? -1 : 1;
+    if (at >= 0 && at < n) put32(cats + 0xc, (uint32_t)at);
     put32(ui + CREATOR_UI_CATEGORY, get32(cats + 0xc));
     for (int i = 0; i < count(); i++) draw(A(cats), i);
     grid_kind = kind_at((int)cursor());
@@ -174,8 +178,10 @@ static void press_all(const uint32_t *ev, int n) {
     lefts = (int)((get64(ui + 0x38) - A(events)) / 4);
     memcpy(left, events, (size_t)lefts * 4);
     for (int i = 0; i < lefts; i++) {
-        if (left[i] == 0x1000 || left[i] == 0x1000000) game_move(-1);
-        if (left[i] == 0x4000 || left[i] == 0x4000000) game_move(1);
+        if (left[i] == 0x1000 || left[i] == 0x1000000) game_move(GO_UP);
+        if (left[i] == 0x4000 || left[i] == 0x4000000) game_move(GO_DOWN);
+        if (left[i] == 0x8000 || left[i] == 0x8000000) game_move(GO_FIRST);
+        if (left[i] == 0x2000 || left[i] == 0x2000000) game_move(GO_LAST);
     }
     put64(ui + 0x38, A(events));
     cpu.x[0] = A(ui);
@@ -292,7 +298,6 @@ static void check_eight(void) {
     CHECK(cursor() == 6 && kind_at(6) == 12, "the cursor is on the game's last row");
     CHECK(press(DOWN) && cursor() == 6 && kind_at(6) == CREATOR_KIND_MODIFY && !strcmp(label, "lay07") && row8_kind == 6 && kind_at(0) == 7 &&
               grid_kind == CREATOR_KIND_MODIFY && last_sound == 0x610, "Down once more: rows 2 to 8");
-    CHECK(!press(DOWN) && cursor() == 6, "and there it ends");
     press(OK);
     CHECK(count() == 7 && slider_open() && !strcmp(label, "lay05") && !row8_drawn, "the window has 7 rows");
     press(B);
@@ -302,8 +307,8 @@ static void check_eight(void) {
     build();   // a pick builds the list again
     CHECK(kind_at(0) == 7 && !strcmp(label, "lay07"), "a pick keeps the rows shown");
     CHECK(press(UP) && cursor() == 0 && kind_at(0) == 6 && !strcmp(label, "lay06") && grid_kind == 6, "Up once more: rows 1 to 7");
-    CHECK(!press(UP), "and there it ends");
-    press(DOWN), press(DOWN), press(DOWN), press(DOWN), press(DOWN), press(DOWN), press(DOWN);
+    for (int i = 0; i < 7; i++) press(DOWN);
+    CHECK(creator_ui_kind(A(ui)) == CREATOR_KIND_MODIFY && !strcmp(label, "lay07"), "7 times Down: on Modify");
     enter_tab(7);
     CHECK(kind_at(0) == 6 && row8_alive == 1, "the tab opens on rows 1 to 7, the 8th row's data is made once");
     cpu.x[0] = A(cats);
@@ -317,6 +322,35 @@ static void check_eight(void) {
     CHECK(count() == 7 && kind_at(0) == 6 && kind_at(6) == 12 && !strcmp(label, "lay05") && !press(OK), "without the pane: the game's 7 rows");
     CHECK(!press(DOWN), "and its cursor");
     has_pane8 = 1;
+}
+
+// Every direction from every row of a tab with rows rows of the game's own and Modify: where the cursor is then.
+static void check_directions(int rows) {
+    static const uint32_t ev[2][4] = {{UP, DOWN, LEFT, RIGHT}, {0x1000000, 0x4000000, 0x8000000, 0x2000000}};
+    static const char *const name[] = {"Up", "Down", "Left", "Right"};
+    int n = rows + 1;
+    uint32_t kinds[8];
+    visit();
+    enter_tab(rows);
+    for (int i = 0; i < n; i++) {
+        kinds[i] = creator_ui_kind(A(ui));
+        CHECK((i == n - 1) == (kinds[i] == CREATOR_KIND_MODIFY), "%d rows: Modify is the last (%d is %#x)", n, i, kinds[i]);
+        press(DOWN);
+    }
+    CHECK(creator_ui_kind(A(ui)) == kinds[0], "%d rows: Down goes round", n);
+    for (int from = 0; from < n; from++)
+        for (int way = 0; way < 4; way++)
+            for (int code = 0; code < 2; code++)
+                for (int below = 0; below < 2; below++) {   // the row reached from above or from below: with 8, either 7 may be shown
+                    enter_tab(rows);
+                    for (int i = 0; i < (below ? n - from : from); i++) press(below ? UP : DOWN);
+                    CHECK(creator_ui_kind(A(ui)) == kinds[from], "%d rows: on row %d", n, from);
+                    press(ev[code][way]);
+                    int to = way == 0 ? (from + n - 1) % n : way == 1 ? (from + 1) % n : way == 2 ? 0 : n - 1;
+                    CHECK(creator_ui_kind(A(ui)) == kinds[to] && grid_kind == kinds[to] && get32(cats + 0xc) == cursor(),
+                          "%d rows: %s on row %d goes to kind %#x, not to row %d", n, name[way], from, creator_ui_kind(A(ui)), to);
+                    CHECK(n < 8 || !strcmp(label, kind_at(0) == kinds[0] ? "lay06" : "lay07"), "the layout fits the rows shown (%s)", label);
+                }
 }
 
 static void check_discard(void) {
@@ -370,6 +404,7 @@ int main(void) {
     hooks_built = 1;
     check_window();
     check_eight();
+    for (int rows = 5; rows <= 7; rows++) check_directions(rows);
     check_discard();
     if (!failures) printf("ok\n");
     return failures != 0;
